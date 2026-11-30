@@ -449,7 +449,7 @@
 								bind:value={form.url}
 							/>
 							<Tooltip content={form.enabled ? $i18n.t('Enabled') : $i18n.t('Disabled')}>
-								<Switch bind:state={form.enabled} />
+								<Switch bind:state={form.enabled} ariaLabel={$i18n.t('Enabled')} />
 							</Tooltip>
 						</div>
 					</div>
@@ -612,6 +612,7 @@
 									autocomplete="off"
 									bind:value={pattern}
 									on:keydown={(event) => {
+										if (event.isComposing || event.keyCode === 229) return;
 										if (event.key === 'Enter') {
 											event.preventDefault();
 											addPattern();

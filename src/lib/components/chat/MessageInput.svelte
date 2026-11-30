@@ -1268,7 +1268,6 @@
 			if (content === null) {
 				fileItem.status = 'error';
 				fileItem.error = $i18n.t('Failed to extract content from the file.');
-				toast.error($i18n.t('Failed to extract content from the file.'));
 				files = files.filter((item) => item?.itemId !== tempItemId);
 				onUpdate({ file: fileItem });
 				return null;
@@ -2468,6 +2467,7 @@
 													}}
 													on:keydown={async (e) => {
 														e = e.detail.event;
+														if (e.isComposing || e.keyCode === 229) return;
 
 														const isCtrlPressed = e.ctrlKey || e.metaKey; // metaKey is for Cmd key on Mac
 														const suggestionsContainerElement =

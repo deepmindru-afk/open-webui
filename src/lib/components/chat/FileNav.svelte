@@ -569,7 +569,7 @@
 			sortAsc = !sortAsc;
 		} else {
 			sortBy = mode;
-			sortAsc = true;
+			sortAsc = mode !== 'date' && mode !== 'created';
 		}
 		void refreshBrowser();
 	};
@@ -1572,6 +1572,40 @@
 		} as BrowserRow);
 	};
 
+	// The path bar cannot tell a file from a folder
+	const goToPath = async (path: string) => {
+		const machine = selectedMachine;
+		const generation = loadGeneration;
+		const selector = effectiveMachineId,
+			session = chatId;
+		const filePath = path.replace(/\/$/, '');
+		const fileName = filePath.split('/').pop();
+		const parentPath = parentDirectoryPath(filePath);
+		const listing =
+			machine && !onSelectDirectory && isInsideFileRoot(parentPath)
+				? await listFiles(machine, parentPath)
+				: null;
+		if (generation !== loadGeneration || selector !== effectiveMachineId || session !== chatId)
+			return;
+		const entry = listing?.entries.find(
+			(item) => item.type === 'file' && cleanEntryName(item.name) === fileName
+		);
+		if (entry) {
+			await openEntry({
+				...entry,
+				name: fileName,
+				fullPath: filePath,
+				parentPath,
+				depth: 0,
+				rowIndex: -1
+			} as BrowserRow);
+		} else if (initialFile && onBrowseDirectory) {
+			onBrowseDirectory(path);
+		} else {
+			await loadDir(path);
+		}
+	};
+
 	const openContentMatch = async (match: MachineFileMatch, contentMatch: MachineContentMatch) => {
 		await openFileMatch(match);
 		fileSearchTarget = {
@@ -1589,7 +1623,7 @@
 		if (!machine || downloading) return;
 
 		downloading = true;
-		const toastId = toast.loading($i18n.t('Preparing download...'));
+		const toastId = toast.loading($i18n.t('Preparing download...'), { duration: Infinity });
 		try {
 			// Directories end with '/', downloaded as a ZIP archive
 			const isDir = path.endsWith('/');
@@ -2151,7 +2185,7 @@
 		}
 
 		downloading = true;
-		const toastId = toast.loading($i18n.t('Preparing download...'));
+		const toastId = toast.loading($i18n.t('Preparing download...'), { duration: Infinity });
 		try {
 			// Archive everything into a single ZIP
 			const result = await archiveFromMachine(machine, paths);
@@ -2417,6 +2451,7 @@
 <svelte:window
 	on:keydown={(event) => {
 		if (!active) return;
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Escape' && fileAsk) {
 			fileAsk = null;
 		} else handleKeydown(event);
@@ -2539,6 +2574,7 @@
 			onGoBack={goBack}
 			onGoForward={goForward}
 			onNavigate={initialFile && onBrowseDirectory ? onBrowseDirectory : loadDir}
+			onGoToPath={goToPath}
 			listFolders={async (path) => {
 				const machine = selectedMachine;
 				const entries =
@@ -2752,6 +2788,7 @@
 					aria-label={$i18n.t('Search files and contents')}
 					bind:value={searchQuery}
 					on:keydown={(event) => {
+						if (event.isComposing || event.keyCode === 229) return;
 						if (event.key === 'Escape') {
 							event.preventDefault();
 							event.stopPropagation();
@@ -3076,6 +3113,7 @@
 										placeholder={$i18n.t('Folder name')}
 										aria-label={$i18n.t('Folder name')}
 										on:keydown={(e) => {
+											if (e.isComposing || e.keyCode === 229) return;
 											if (e.key === 'Enter') submitNewFolder();
 											if (e.key === 'Escape') {
 												creatingFolder = false;
@@ -3106,6 +3144,7 @@
 										placeholder={$i18n.t('File name')}
 										aria-label={$i18n.t('File name')}
 										on:keydown={(e) => {
+											if (e.isComposing || e.keyCode === 229) return;
 											if (e.key === 'Enter') submitNewFile();
 											if (e.key === 'Escape') {
 												creatingFile = false;

@@ -53,8 +53,9 @@
 			direction = direction === 'asc' ? 'desc' : 'asc';
 		} else {
 			orderBy = key;
-			direction = 'asc';
+			direction = key === 'updated_at' ? 'desc' : 'asc';
 		}
+		page = 1;
 	};
 
 	let showFeedbackModal = false;
@@ -474,24 +475,29 @@
 									</div>
 								</td>
 
-								<td class=" py-1 pl-3 flex flex-col">
+								<td class=" py-1 pl-3 w-full max-w-0">
 									<div class="flex flex-col items-start gap-0.5 h-full">
-										<div class="flex flex-col h-full">
+										<div class="flex flex-col h-full max-w-full">
 											{#if feedback.data?.sibling_model_ids}
-												<Tooltip content={feedback.data?.model_id} placement="top-start">
+												<Tooltip
+													content={feedback.data?.model_id}
+													placement="top-start"
+													className="flex min-w-0"
+												>
 													<button
 														type="button"
-														class="cursor-pointer text-left font-normal text-base-600 dark:text-base-400 flex-1 line-clamp-1"
+														class="cursor-pointer text-left font-normal text-base-600 dark:text-base-400 flex-1 truncate"
 														on:click={() => openFeedbackModal(feedback)}
 													>
 														{feedback.data?.model_id}
 													</button>
 												</Tooltip>
 
-												<Tooltip content={feedback.data.sibling_model_ids.join(', ')}>
-													<div
-														class=" text-[0.65rem] text-base-600 dark:text-base-400 line-clamp-1"
-													>
+												<Tooltip
+													content={feedback.data.sibling_model_ids.join(', ')}
+													className="flex min-w-0"
+												>
+													<div class=" text-[0.65rem] text-base-600 dark:text-base-400 truncate">
 														{#if feedback.data.sibling_model_ids.length > 2}
 															<!-- {$i18n.t('and {{COUNT}} more')} -->
 															{feedback.data.sibling_model_ids.slice(0, 2).join(', ')}, {$i18n.t(
@@ -504,10 +510,14 @@
 													</div>
 												</Tooltip>
 											{:else}
-												<Tooltip content={feedback.data?.model_id} placement="top-start">
+												<Tooltip
+													content={feedback.data?.model_id}
+													placement="top-start"
+													className="flex min-w-0"
+												>
 													<button
 														type="button"
-														class="cursor-pointer text-left text-sm font-normal text-base-600 dark:text-base-400 flex-1 py-1.5 line-clamp-1"
+														class="cursor-pointer text-left text-sm font-normal text-base-600 dark:text-base-400 flex-1 py-1.5 truncate"
 														on:click={() => openFeedbackModal(feedback)}
 													>
 														{feedback.data?.model_id}
