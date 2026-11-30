@@ -104,6 +104,14 @@
 		}
 	});
 
+	// a lazily loaded chunk from the old build is gone after an update (https://vite.dev/guide/build#load-error-handling)
+	window.addEventListener('vite:preloadError', async () => {
+		if (!mfaManagement && (await updated.check())) {
+			await unregisterServiceWorkers();
+			location.reload();
+		}
+	});
+
 	setContext('i18n', i18n);
 	/** @type {import('$lib/components/auth/MfaManagement.svelte').MfaManagementFlow | null} */
 	let mfaManagement = null;
@@ -463,7 +471,13 @@
 		if (window.tether) return;
 		if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
 		if (!userId) return;
-		const notification = new Notification(title, options);
+		let notification;
+		try {
+			notification = new Notification(title, options);
+		} catch {
+			// Chrome on Android throws here; it only allows notifications from a service worker.
+			return;
+		}
 		notification.onclick = async () => {
 			notification.close();
 			if ($user?.id !== userId) return;

@@ -228,7 +228,11 @@ async def enrich_automation(automation: AutomationModel, db: AsyncSession, viewe
         # The webhook URL starts runs as the owner, so only the owner sees its token.
         **{**automation.model_dump(), 'data': automation.data if is_owner else hide_webhook_token(automation.data)},
         last_run=last_run,
-        next_runs=await schedule_next_runs(automation.data, tz=owner.timezone if owner else None),
+        next_runs=[
+            run
+            for run in await schedule_next_runs(automation.data, tz=owner.timezone if owner else None)
+            if not automation.expires_at or run < automation.expires_at
+        ],
         user=UserResponse(**owner.model_dump()) if owner else None,
         write_access=await has_automation_access(viewer, automation, 'write', db=db),
         access_grants=[AccessGrantResponse.from_grant(g) for g in grants] if grants is not None else None,
@@ -435,6 +439,9 @@ async def update_automation_by_id(
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
             await check_automation_limits(None, user, schedule.rrule, db)
 
+    # Browsers round nanosecond timestamps, so an expiry within a millisecond of the stored one is unchanged.
+    if form_data.expires_at and automation.expires_at and abs(form_data.expires_at - automation.expires_at) < 1_000_000:
+        form_data.expires_at = automation.expires_at
     next_run_at = await schedule_next_run(form_data.data.model_dump(), tz=await get_owner_timezone(automation, user))
     # An unchanged expiry, even a passed one, doesn't block other edits.
     if form_data.expires_at != automation.expires_at:

@@ -121,6 +121,7 @@
 	} from './Messages/structuredOutput';
 
 	import {
+		addChatMessagesById,
 		addTagById,
 		archiveChatById,
 		compactChatById,
@@ -210,6 +211,8 @@
 	$: if (isSavedChatId($chatId)) mainChatHref = `/c/${$chatId}`;
 	export let embedded = false;
 	export let tabbed = false;
+	// A chat in a background tab must not take focus, or focusing it makes it the active tab.
+	export let tabActive = true;
 	const chatId = embedded ? writable('') : _chatId;
 	const chatTitle = embedded ? writable('') : _chatTitle;
 	const audioQueue = embedded ? writable<AudioQueue | null>(null) : _audioQueue;
@@ -324,6 +327,8 @@
 	let processing = '';
 	let messagesContainerElement: HTMLDivElement;
 	$: lastScrollTop = messagesContainerElement?.scrollTop ?? 0;
+	let lastScrollHeight: number = 0;
+	let userScrolled: boolean = false;
 	$: isNearTop = lastScrollTop <= 100;
 
 	let showEventConfirmation = false;
@@ -1226,7 +1231,7 @@
 			({ prompt, files } = embeddedDraft);
 			if (prompt) messageInput?.setText(prompt);
 		}
-		if (!$mobile) messageInput?.focus({ preventScroll: true });
+		if (!$mobile && tabActive) messageInput?.focus({ preventScroll: true });
 		if (embeddedDraft?.submit || initialPrompt) {
 			await tick();
 			if (!signal.aborted)
@@ -2408,7 +2413,7 @@
 				await restoreChatInput(storageChatInput);
 			}
 
-			if (!$mobile) messageInput?.focus({ preventScroll: true });
+			if (!$mobile && tabActive) messageInput?.focus({ preventScroll: true });
 		};
 		if (embedded) init();
 		else
@@ -3041,7 +3046,7 @@
 			if (message?.role !== 'user') {
 				const messageContent =
 					getOutputText(message?.output) || removeAllDetails(message?.content ?? '');
-				if (!messageContent.trim()) {
+				if (!messageContent.includes('```') && !messageContent.includes('<')) {
 					return;
 				}
 
@@ -3682,7 +3687,7 @@
 						({ prompt, files } = embeddedDraft);
 						messageInput?.setText(prompt);
 					}
-					if (!$mobile) messageInput?.focus({ preventScroll: true });
+					if (!$mobile && tabActive) messageInput?.focus({ preventScroll: true });
 				}
 				return true;
 			} else {
@@ -3905,6 +3910,7 @@
 			if (!message) return;
 			files = message.files ?? [];
 			messageInput?.setText(message.content);
+			if (!$mobile && !$voiceCall) messageInput?.focus({ preventScroll: true });
 			return;
 		}
 		const queue = $chatRequestQueues[$chatId] ?? [];
@@ -3917,6 +3923,7 @@
 		}));
 		files = item.files;
 		messageInput?.setText(item.prompt);
+		if (!$mobile && !$voiceCall) messageInput?.focus({ preventScroll: true });
 
 		await processNextInQueue($chatId);
 	};
@@ -4099,10 +4106,15 @@
 
 			const _chatId = $chatId || (await getChatId(history));
 			if (_chatId === null) return;
-			if (_chatId) {
-				await saveChatHandler(_chatId, history);
-			} else {
+			if (!_chatId) {
 				await initChatHandler(history);
+			} else if (!$temporaryChat) {
+				const pair = [userMessage, ...responseMessages];
+				await addChatMessagesById(
+					localStorage.token,
+					_chatId,
+					Object.fromEntries(pair.map((message) => [message.id, message]))
+				).catch((error) => toast.error(`${error}`));
 			}
 		}
 	};
@@ -5724,15 +5736,15 @@
 
 		if (history.messages[message.id].done == true) {
 			const responseMessage = history.messages[message.id];
-			responseMessage.done = false;
-			responseMessage.error = null;
-			await tick();
-
 			const model = ($models ?? [])
 				.filter((m) => m.id === (responseMessage?.selectedModelId ?? responseMessage.model))
 				.at(0);
 
 			if (model) {
+				responseMessage.done = false;
+				responseMessage.error = null;
+				await tick();
+
 				await sendMessageSocket(
 					model,
 					createMessagesList(history, responseMessage.id),
@@ -5741,6 +5753,8 @@
 					_chatId,
 					{ continueResponse: true }
 				);
+			} else {
+				toast.error($i18n.t('Model not found'));
 			}
 		}
 	};
@@ -6521,14 +6535,21 @@
 								class:px-2={embeddedInset}
 								id={messagesContainerId}
 								bind:this={messagesContainerElement}
+								on:wheel={(e) => (userScrolled = e.deltaY < 0)}
+								on:touchmove={() => (userScrolled = true)}
 								on:scroll={(e) => {
 									if (!messagesContainerElement) return;
 									const { scrollTop, scrollHeight, clientHeight } = messagesContainerElement;
 									// Content growing below the viewport must not stop following.
+									// Safari can shift the view up while content re-renders.
 									autoScroll =
 										scrollHeight - scrollTop <= clientHeight + 5 ||
-										(autoScroll && scrollTop >= lastScrollTop);
+										(autoScroll &&
+											(scrollTop >= lastScrollTop ||
+												(scrollHeight > lastScrollHeight && !userScrolled)));
 									lastScrollTop = scrollTop;
+									lastScrollHeight = scrollHeight;
+									userScrolled = false;
 								}}
 							>
 								<div class=" h-full w-full flex flex-col">
@@ -6586,7 +6607,9 @@
 							{:else}
 								<div
 									id={embedded ? messageInputDropzoneId : undefined}
-									class=" pb-2 {dragged ? 'z-0' : 'z-10'}"
+									class=" pb-[max(0.5rem,calc(env(safe-area-inset-bottom)/2))] {dragged
+										? 'z-0'
+										: 'z-10'}"
 								>
 									<MessageInput
 										{selectedMachineId}
@@ -6634,7 +6657,7 @@
 										{contextUsage}
 										{contextCompactionEnabled}
 										{embedded}
-										autofocus={!embeddedCollapsed}
+										autofocus={!embeddedCollapsed && tabActive}
 										{onRecordedAudio}
 										compactHandler={handleManualCompact}
 										statusHandler={handleStatusCommand}
@@ -6725,7 +6748,10 @@
 										</div>
 									</div>
 								{/if}
-								<div id={embedded ? messageInputDropzoneId : undefined} class="pb-2 z-10">
+								<div
+									id={embedded ? messageInputDropzoneId : undefined}
+									class="pb-[max(0.5rem,calc(env(safe-area-inset-bottom)/2))] z-10"
+								>
 									<MessageInput
 										{selectedMachineId}
 										machineSelectionEnabled={!machineFixed}
@@ -6772,7 +6798,7 @@
 										{contextUsage}
 										{contextCompactionEnabled}
 										{embedded}
-										autofocus={!embeddedCollapsed}
+										autofocus={!embeddedCollapsed && tabActive}
 										{onRecordedAudio}
 										compactHandler={handleManualCompact}
 										statusHandler={handleStatusCommand}
@@ -6820,6 +6846,7 @@
 									bind:folderTabActions
 									{selectedMachineId}
 									machineSelectionEnabled={!machineFixed}
+									autofocus={tabActive}
 									disabled={!canUseMachine}
 									placeholder={canUseMachine
 										? ''
