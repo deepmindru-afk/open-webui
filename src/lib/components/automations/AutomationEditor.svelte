@@ -149,12 +149,14 @@
 	let machines: MachineServer[] = [];
 	let agentModels: AgentModel[] = [];
 	// One row per schedule, and an empty one (None) when there is none.
-	let scheduleRows: { dropdown?: ScheduleDropdown }[] = [];
+	let scheduleRows: { dropdown?: ScheduleDropdown; frequency?: string }[] = [];
 	let scheduleTick = 0;
 	// The stored rules as the schedule fields rebuild them, so an untouched schedule is not a change.
 	let savedRrules: string[] = [];
 	let webhookEnabled = false;
 	let webhookAllowGet = false;
+	// A local date and time, as the datetime input holds it; empty means it never expires.
+	let expiresAt = '';
 	$: allowWebhook = !!$config?.features?.enable_automation_webhooks;
 	$: hookUrl = getAutomationHookUrl(automation);
 	let saving = false;
@@ -177,6 +179,9 @@
 		webhookAllowGet = source.data.triggers.some(
 			(trigger) => trigger.type === 'webhook' && !!trigger.allow_get
 		);
+		expiresAt = source.expires_at
+			? dayjs(source.expires_at / 1_000_000).format('YYYY-MM-DDTHH:mm')
+			: '';
 		const rrules = source.data.triggers.flatMap((trigger) =>
 			trigger.type === 'schedule' ? [trigger.rrule] : []
 		);
@@ -211,7 +216,11 @@
 				webhookAllowGet !==
 					automation.data.triggers.some(
 						(trigger) => trigger.type === 'webhook' && !!trigger.allow_get
-					)));
+					)) ||
+			expiresAt !==
+				(automation.expires_at
+					? dayjs(automation.expires_at / 1_000_000).format('YYYY-MM-DDTHH:mm')
+					: ''));
 
 	// Agent models depend on the chosen machine, as in the automation modal.
 	let modelRequest = 0;
@@ -248,7 +257,7 @@
 			return;
 		}
 		const rrules = scheduleRows.map((row) => row.dropdown?.buildRrule() ?? '');
-		if (scheduleRows.some((row, i) => row.dropdown?.frequency === 'CUSTOM' && !rrules[i].trim())) {
+		if (scheduleRows.some((row, i) => row.frequency === 'CUSTOM' && !rrules[i].trim())) {
 			toast.error($i18n.t('Invalid value') + ': ' + $i18n.t('Custom schedule'));
 			return;
 		}
@@ -287,7 +296,8 @@
 					}
 				},
 				meta: automation.meta ?? undefined,
-				is_active
+				is_active,
+				expires_at: expiresAt ? dayjs(expiresAt).valueOf() * 1_000_000 : null
 			};
 			await updateAutomationById(localStorage.token, automation.id, form);
 			await editSavedHandler();
@@ -506,7 +516,9 @@
 					runsPage * RUNS_PAGE_SIZE,
 					// One extra row tells us whether another page exists without an empty "Show more".
 					RUNS_PAGE_SIZE + 1,
-					runsDirection
+					runsDirection,
+					runsQuery.trim(),
+					runsStatus
 				)) ?? [];
 			if (request !== runsRequest) return;
 			const pageRuns = fetchedRuns.slice(0, RUNS_PAGE_SIZE);
@@ -524,6 +536,18 @@
 	};
 
 	let runsSortMenuOpen = false;
+	let runsQuery = '';
+	let runsStatus: '' | 'success' | 'error' = '';
+	let runsSearchTimer: ReturnType<typeof setTimeout>;
+	const searchRuns = () => {
+		clearTimeout(runsSearchTimer);
+		runs = [];
+		runsLoading = true;
+		runsSearchTimer = setTimeout(() => loadRuns(), 300);
+	};
+	const menuLabel = 'px-2 pt-1.5 pb-0.5 text-xs text-base-400 dark:text-base-500';
+	const iconButton =
+		'relative flex size-6.5 shrink-0 items-center justify-center rounded-full border border-base-100 bg-base-50/60 text-base-500 transition-colors hover:bg-base-100 hover:text-base-900 aria-expanded:bg-base-100 aria-expanded:text-base-900 dark:border-base-850 dark:bg-base-850/50 dark:text-base-400 dark:hover:bg-base-850 dark:hover:text-base-0 dark:aria-expanded:bg-base-850 dark:aria-expanded:text-base-0';
 	$: runsSortOptions = [
 		{ value: 'desc' as const, label: $i18n.t('Newest first') },
 		{ value: 'asc' as const, label: $i18n.t('Oldest first') }
@@ -704,42 +728,109 @@
 						on:click={() => (selectedTab = 'runs')}>{$i18n.t('Run history')}</button
 					>
 				</div>
-				{#if selectedTab === 'runs'}
-					<div class="ml-auto">
-						<Dropdown bind:show={runsSortMenuOpen} align="end" sideOffset={4}>
-							<Tooltip content={$i18n.t('Sort')}>
-								<button
-									type="button"
-									class="flex size-5 shrink-0 items-center justify-center rounded text-base-500 transition-colors duration-100 hover:text-base-800 dark:text-base-400 dark:hover:text-base-200"
-									aria-label={$i18n.t('Sort')}
-								>
-									<Icon name="sort" size={11} strokeWidth={1.4} />
-								</button>
-							</Tooltip>
-
-							<div slot="content">
-								<DropdownMenu className="min-w-[9.375rem]">
-									{#each runsSortOptions as option (option.value)}
-										<button
-											type="button"
-											class="flex h-7 w-full select-none items-center gap-2 rounded-lg px-2 text-xs transition hover:bg-base-50/40 dark:hover:bg-base-0/4"
-											on:click={() => setRunsDirection(option.value)}
-										>
-											<span class="flex-1 text-left">{option.label}</span>
-											{#if runsDirection === option.value}
-												<Check className="size-3 text-base-500 dark:text-base-400" />
-											{/if}
-										</button>
-									{/each}
-								</DropdownMenu>
-							</div>
-						</Dropdown>
-					</div>
-				{/if}
 			</div>
 			{#if selectedTab === 'overview'}
 				<div class="mx-1 py-1">
 					<div class="mb-1 text-[0.6875rem] text-base-400 dark:text-base-500">
+						{$i18n.t('Triggers')}
+					</div>
+					<div class="-mx-2">
+						{#each scheduleRows as row, i (row)}
+							<div class={rowClass}>
+								<span class={labelClass}
+									>{#if i === 0}<Calendar className="size-3 shrink-0" />{$i18n.t(
+											'Schedule'
+										)}{/if}</span
+								>
+								<div class="min-w-0 flex-1" inert={!canManage || undefined}>
+									<ScheduleDropdown
+										bind:this={row.dropdown}
+										bind:frequency={row.frequency}
+										plain
+										side="bottom"
+										align="start"
+										onChange={() => scheduleTick++}
+									/>
+								</div>
+								{#if canManage && scheduleRows.length > 1}
+									<Tooltip content={$i18n.t('Remove schedule')}>
+										<button
+											type="button"
+											class="flex size-5 shrink-0 items-center justify-center rounded text-base-500 transition-colors duration-100 hover:text-base-800 dark:text-base-400 dark:hover:text-base-200"
+											aria-label={$i18n.t('Remove schedule')}
+											on:click={() => {
+												scheduleRows = scheduleRows.filter((other) => other !== row);
+												scheduleTick++;
+											}}
+										>
+											<XMark className="size-3" />
+										</button>
+									</Tooltip>
+								{/if}
+								{#if canManage && i === scheduleRows.length - 1}
+									<Tooltip content={$i18n.t('Add schedule')}>
+										<button
+											type="button"
+											class="flex size-5 shrink-0 items-center justify-center rounded text-base-500 transition-colors duration-100 hover:text-base-800 dark:text-base-400 dark:hover:text-base-200"
+											aria-label={$i18n.t('Add schedule')}
+											on:click={async () => {
+												scheduleRows = [...scheduleRows, {}];
+												await tick();
+												scheduleTick++;
+											}}
+										>
+											<Plus className="size-3" strokeWidth="2" />
+										</button>
+									</Tooltip>
+								{/if}
+							</div>
+						{/each}
+
+						{#if allowWebhook || automation.data.triggers.some((trigger) => trigger.type === 'webhook')}
+							<div class={rowClass}>
+								<span class={labelClass}
+									><LinkIcon className="size-3 shrink-0" />{$i18n.t('Webhook')}</span
+								>
+								<div class="min-w-0 flex-1" inert={!canEdit || undefined}>
+									<WebhookDropdown
+										bind:enabled={webhookEnabled}
+										bind:allowGet={webhookAllowGet}
+										url={webhookEnabled ? hookUrl : ''}
+										onRegenerate={regenerateHookUrlHandler}
+										plain
+										side="bottom"
+										align="start"
+									/>
+								</div>
+							</div>
+						{/if}
+
+						<div class={rowClass}>
+							<span class={labelClass}
+								><Calendar className="size-3 shrink-0" />{$i18n.t('Expires')}</span
+							>
+							<div class="flex min-w-0 flex-1 items-center gap-1" inert={!canEdit || undefined}>
+								<input
+									type="datetime-local"
+									class="min-w-0 flex-1 bg-transparent text-xs text-base-700 outline-hidden dark:text-base-300 dark:[color-scheme:dark]"
+									aria-label={$i18n.t('Expires')}
+									bind:value={expiresAt}
+								/>
+								{#if expiresAt}
+									<button
+										type="button"
+										class="flex size-4 shrink-0 items-center justify-center rounded-full text-base-400 hover:text-base-700 dark:hover:text-base-200"
+										aria-label={$i18n.t('Clear')}
+										on:click={() => (expiresAt = '')}
+									>
+										<XMark className="size-3" strokeWidth="2" />
+									</button>
+								{/if}
+							</div>
+						</div>
+					</div>
+
+					<div class="mt-6 mb-1 text-[0.6875rem] text-base-400 dark:text-base-500">
 						{$i18n.t('Action')}
 					</div>
 					<div class="-mx-2">
@@ -834,7 +925,7 @@
 						</div>
 						{#if showPrompt || !promptClamped}
 							<Textarea
-								className="mt-1 w-full resize-none overflow-hidden bg-transparent text-xs font-normal leading-relaxed text-base-500 outline-hidden placeholder:text-base-400 dark:text-base-400 dark:placeholder:text-base-500"
+								className="mt-1 w-full resize-none overflow-hidden bg-transparent text-xs font-normal leading-relaxed text-base-700 outline-hidden placeholder:text-base-400 dark:text-base-300 dark:placeholder:text-base-500"
 								bind:value={prompt}
 								readonly={!canEdit}
 								rows={1}
@@ -850,7 +941,7 @@
 									on:click={() => {
 										showPrompt = true;
 									}}
-									class="mt-1 w-full cursor-text text-start line-clamp-5 whitespace-pre-wrap break-words text-xs font-normal leading-relaxed text-base-500 dark:text-base-400"
+									class="mt-1 w-full cursor-text text-start line-clamp-5 whitespace-pre-wrap break-words text-xs font-normal leading-relaxed text-base-700 dark:text-base-300"
 								>
 									{prompt}
 								</button>
@@ -872,80 +963,6 @@
 							>
 						{/if}
 					{/if}
-
-					<div class="mt-6 mb-1 text-[0.6875rem] text-base-400 dark:text-base-500">
-						{$i18n.t('Triggers')}
-					</div>
-					<div class="-mx-2">
-						{#each scheduleRows as row, i (row)}
-							<div class={rowClass}>
-								<span class={labelClass}
-									>{#if i === 0}<Calendar className="size-3 shrink-0" />{$i18n.t(
-											'Schedule'
-										)}{/if}</span
-								>
-								<div class="min-w-0 flex-1" inert={!canManage || undefined}>
-									<ScheduleDropdown
-										bind:this={row.dropdown}
-										plain
-										side="bottom"
-										align="start"
-										onChange={() => scheduleTick++}
-									/>
-								</div>
-								{#if canManage && scheduleRows.length > 1}
-									<Tooltip content={$i18n.t('Remove schedule')}>
-										<button
-											type="button"
-											class="flex size-5 shrink-0 items-center justify-center rounded text-base-500 transition-colors duration-100 hover:text-base-800 dark:text-base-400 dark:hover:text-base-200"
-											aria-label={$i18n.t('Remove schedule')}
-											on:click={() => {
-												scheduleRows = scheduleRows.filter((other) => other !== row);
-												scheduleTick++;
-											}}
-										>
-											<XMark className="size-3" />
-										</button>
-									</Tooltip>
-								{/if}
-								{#if canManage && i === scheduleRows.length - 1}
-									<Tooltip content={$i18n.t('Add schedule')}>
-										<button
-											type="button"
-											class="flex size-5 shrink-0 items-center justify-center rounded text-base-500 transition-colors duration-100 hover:text-base-800 dark:text-base-400 dark:hover:text-base-200"
-											aria-label={$i18n.t('Add schedule')}
-											on:click={async () => {
-												scheduleRows = [...scheduleRows, {}];
-												await tick();
-												scheduleTick++;
-											}}
-										>
-											<Plus className="size-3" strokeWidth="2" />
-										</button>
-									</Tooltip>
-								{/if}
-							</div>
-						{/each}
-
-						{#if allowWebhook || automation.data.triggers.some((trigger) => trigger.type === 'webhook')}
-							<div class={rowClass}>
-								<span class={labelClass}
-									><LinkIcon className="size-3 shrink-0" />{$i18n.t('Webhook')}</span
-								>
-								<div class="min-w-0 flex-1" inert={!canEdit || undefined}>
-									<WebhookDropdown
-										bind:enabled={webhookEnabled}
-										bind:allowGet={webhookAllowGet}
-										url={webhookEnabled ? hookUrl : ''}
-										onRegenerate={regenerateHookUrlHandler}
-										plain
-										side="bottom"
-										align="start"
-									/>
-								</div>
-							</div>
-						{/if}
-					</div>
 
 					<div class="mt-6 mb-1 text-[0.6875rem] text-base-400 dark:text-base-500">
 						{$i18n.t('Properties')}
@@ -1006,45 +1023,6 @@
 							</div>
 						</div>
 
-						{#if action_type === 'code' && automation.data.action.type === 'code'}
-							<div class={rowClass}>
-								<span class={labelClass}
-									><Icon name="tools" size={12} class="shrink-0" />{$i18n.t('Tools')}</span
-								>
-								<span class="min-w-0 truncate {valueClass}"
-									>{automation.data.action.tools
-										.map((tool) => `${tool.namespace}.${tool.name}`)
-										.join(', ') || $i18n.t('None')}</span
-								>
-							</div>
-
-							<div class="{rowClass} !h-auto min-h-7 items-start py-1.5">
-								<span class={labelClass}
-									><Cube className="size-3 shrink-0" />{$i18n.t('State')}</span
-								>
-								{#if automation.state == null || JSON.stringify(automation.state) === '{}' || JSON.stringify(automation.state) === '[]'}
-									<span class="text-xs text-base-400 dark:text-base-500">{$i18n.t('Empty')}</span>
-								{:else if automation.state.constructor === Object}
-									<div class="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-										{#each Object.entries(automation.state) as [key, value]}
-											<span class="text-base-400 dark:text-base-500">{key}</span>
-											<span
-												class="min-w-0 truncate font-mono text-[0.6875rem] {valueClass}"
-												title={JSON.stringify(value, null, 2)}
-												>{typeof value === 'string' ? value : JSON.stringify(value)}</span
-											>
-										{/each}
-									</div>
-								{:else}
-									<span
-										class="min-w-0 truncate font-mono text-[0.6875rem] {valueClass}"
-										title={JSON.stringify(automation.state, null, 2)}
-										>{JSON.stringify(automation.state)}</span
-									>
-								{/if}
-							</div>
-						{/if}
-
 						<div class={rowClass}>
 							<span class={labelClass}
 								><Icon name="terminal" size={12} class="shrink-0" />{$i18n.t('Machine')}</span
@@ -1060,42 +1038,68 @@
 								/>
 							</div>
 						</div>
+					</div>
 
-						<div
-							class={rowClass}
-							class:hidden={!automation.data.triggers.some(
-								(trigger) => trigger.type === 'schedule'
-							)}
-						>
-							<span class={labelClass}>
-								<svg
-									class="size-3 shrink-0"
-									viewBox="0 0 16 16"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="1.5"
-									aria-hidden="true"><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3l2 1.5" /></svg
-								>{$i18n.t('Next run')}
-							</span>
-							<!-- localisation keys kept from the previous runs list (so they don't get automatically removed):
-							{$i18n.t('Runs')}
-							{$i18n.t('Last run')}
-							{$i18n.t('No runs yet')}
-							{$i18n.t('View chat')}
-							{$i18n.t('View channel')}
-						-->
-							<span
-								class="min-w-0 flex-1 truncate text-xs {is_active
-									? 'text-base-700 dark:text-base-300'
-									: 'text-base-400 dark:text-base-500'}"
-								>{is_active
-									? formatNextRun(automation.next_runs?.[0] ?? automation.next_run_at)
-									: $i18n.t('Paused')}</span
-							>
+					{#if action_type === 'code' || automation.next_run_at || automation.data.triggers.some((trigger) => trigger.type === 'schedule') || automation.last_run_at}
+						<div class="mt-6 mb-1 text-[0.6875rem] text-base-400 dark:text-base-500">
+							{$i18n.t('Runtime')}
 						</div>
+						<div class="-mx-2">
+							{#if action_type === 'code' && automation.data.action.type === 'code'}
+								<div class={rowClass}>
+									<span class={labelClass}
+										><Icon name="tools" size={12} class="shrink-0" />{$i18n.t('Tools')}</span
+									>
+									<span class="min-w-0 truncate {valueClass}"
+										>{automation.data.action.tools
+											.map((tool) => `${tool.namespace}.${tool.name}`)
+											.join(', ') || $i18n.t('None')}</span
+									>
+								</div>
 
-						{#if automation.last_run_at}
-							<div class={rowClass}>
+								<div class="{rowClass} !h-auto min-h-7 items-start py-1.5">
+									<span class={labelClass}
+										><Cube className="size-3 shrink-0" />{$i18n.t('State')}</span
+									>
+									{#if automation.state == null || JSON.stringify(automation.state) === '{}' || JSON.stringify(automation.state) === '[]'}
+										<span class="text-xs text-base-400 dark:text-base-500">{$i18n.t('Empty')}</span>
+									{:else if automation.state.constructor === Object}
+										<div class="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+											{#each Object.entries(automation.state) as [key, value]}
+												<span class="text-base-400 dark:text-base-500">{key}</span>
+												{#if value !== null && typeof value === 'object'}
+													<!-- Nested objects and lists read better indented. -->
+													<pre
+														class="min-w-0 whitespace-pre-wrap break-words font-mono text-[0.6875rem] {valueClass}">{JSON.stringify(
+															value,
+															null,
+															2
+														)}</pre>
+												{:else}
+													<span
+														class="min-w-0 truncate font-mono text-[0.6875rem] {valueClass}"
+														title={JSON.stringify(value, null, 2)}
+														>{typeof value === 'string' ? value : JSON.stringify(value)}</span
+													>
+												{/if}
+											{/each}
+										</div>
+									{:else}
+										<pre
+											class="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-[0.6875rem] {valueClass}">{JSON.stringify(
+												automation.state,
+												null,
+												2
+											)}</pre>
+									{/if}
+								</div>
+							{/if}
+
+							<div
+								class={rowClass}
+								class:hidden={!automation.next_run_at &&
+									!automation.data.triggers.some((trigger) => trigger.type === 'schedule')}
+							>
 								<span class={labelClass}>
 									<svg
 										class="size-3 shrink-0"
@@ -1105,14 +1109,43 @@
 										stroke-width="1.5"
 										aria-hidden="true"
 										><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3l2 1.5" /></svg
-									>{$i18n.t('Last run')}
+									>{$i18n.t('Next run')}
 								</span>
-								<span class="min-w-0 flex-1 truncate {valueClass}"
-									>{formatNextRun(automation.last_run_at)}</span
+								<!-- localisation keys kept from the previous runs list (so they don't get automatically removed):
+								{$i18n.t('Runs')}
+								{$i18n.t('Last run')}
+								{$i18n.t('No runs yet')}
+								{$i18n.t('View chat')}
+								{$i18n.t('View channel')}
+							-->
+								<span
+									class="min-w-0 flex-1 truncate text-xs {is_active
+										? 'text-base-700 dark:text-base-300'
+										: 'text-base-400 dark:text-base-500'}"
+									>{is_active ? formatNextRun(automation.next_run_at) : $i18n.t('Paused')}</span
 								>
 							</div>
-						{/if}
-					</div>
+
+							{#if automation.last_run_at}
+								<div class={rowClass}>
+									<span class={labelClass}>
+										<svg
+											class="size-3 shrink-0"
+											viewBox="0 0 16 16"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="1.5"
+											aria-hidden="true"
+											><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3l2 1.5" /></svg
+										>{$i18n.t('Last run')}
+									</span>
+									<span class="min-w-0 flex-1 truncate {valueClass}"
+										>{formatNextRun(automation.last_run_at)}</span
+									>
+								</div>
+							{/if}
+						</div>
+					{/if}
 
 					<div class="mt-3 text-[0.6875rem] text-base-400 dark:text-base-500">
 						{$i18n.t('Created {{date}}', { date: formatDate(automation.created_at) })} · {$i18n.t(
@@ -1126,9 +1159,109 @@
 
 		<!-- What happened: the latest runs (newest first by default), a page at a time. -->
 		{#if selectedTab === 'runs'}
-			<section class="mx-1 py-1">
+			<section class="mx-1 pb-1">
+				<div class="mb-1 flex h-7 items-center gap-1">
+					<label
+						class="flex h-full min-w-0 flex-1 items-center gap-2 text-base-400 dark:text-base-500"
+					>
+						<Icon name="search" size={14} class="shrink-0" />
+						<input
+							class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
+							bind:value={runsQuery}
+							on:input={searchRuns}
+							on:keydown={(event) => {
+								if (event.isComposing || event.keyCode === 229) return;
+								if (event.key === 'Escape' && runsQuery) {
+									runsQuery = '';
+									searchRuns();
+								}
+							}}
+							aria-label={$i18n.t('Search runs')}
+							placeholder={$i18n.t('Search runs')}
+							maxlength="500"
+						/>
+						{#if runsQuery}
+							<button
+								type="button"
+								class="flex size-4 shrink-0 items-center justify-center rounded-full hover:text-base-700 dark:hover:text-base-200"
+								aria-label={$i18n.t('Clear search')}
+								on:click={() => {
+									runsQuery = '';
+									searchRuns();
+								}}
+							>
+								<XMark className="size-3" strokeWidth="2" />
+							</button>
+						{/if}
+					</label>
+					<Dropdown align="end">
+						<button
+							type="button"
+							class="{iconButton} {runsStatus ? 'text-base-800 dark:text-base-100' : ''}"
+							aria-label={$i18n.t('Filter')}
+							title={$i18n.t('Filter')}
+						>
+							<svg
+								class="size-3.75"
+								viewBox="0 0 16 16"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.5"
+								stroke-linecap="round"
+								aria-hidden="true"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" /></svg
+							>
+							{#if runsStatus}
+								<span
+									class="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-base-800 dark:bg-base-100"
+								></span>
+							{/if}
+						</button>
+						<DropdownMenu slot="content" className="w-44">
+							<div class={menuLabel}>{$i18n.t('Status')}</div>
+							{#each [['', 'All'], ['success', 'Succeeded'], ['error', 'Failed']] as const as [value, label]}
+								<button
+									type="button"
+									role="menuitemradio"
+									aria-checked={runsStatus === value}
+									on:click={() => {
+										runsStatus = value;
+										runs = [];
+										void loadRuns();
+									}}
+								>
+									<span class="flex-1 text-left">{$i18n.t(label)}</span>
+									{#if runsStatus === value}<Check className="size-3! shrink-0" />{/if}
+								</button>
+							{/each}
+						</DropdownMenu>
+					</Dropdown>
+					<Dropdown bind:show={runsSortMenuOpen} align="end" sideOffset={4}>
+						<Tooltip content={$i18n.t('Sort')}>
+							<button type="button" class={iconButton} aria-label={$i18n.t('Sort')}>
+								<Icon name="sort" size={13} strokeWidth={1.4} />
+							</button>
+						</Tooltip>
+
+						<div slot="content">
+							<DropdownMenu className="min-w-[9.375rem]">
+								{#each runsSortOptions as option (option.value)}
+									<button
+										type="button"
+										class="flex h-7 w-full select-none items-center gap-2 rounded-lg px-2 text-xs transition hover:bg-base-50/40 dark:hover:bg-base-0/4"
+										on:click={() => setRunsDirection(option.value)}
+									>
+										<span class="flex-1 text-left">{option.label}</span>
+										{#if runsDirection === option.value}
+											<Check className="size-3 text-base-500 dark:text-base-400" />
+										{/if}
+									</button>
+								{/each}
+							</DropdownMenu>
+						</div>
+					</Dropdown>
+				</div>
 				<div class="-mx-2">
-					{#if runsDirection === 'asc'}
+					{#if runsDirection === 'asc' && !runsQuery && !runsStatus}
 						<div class="flex h-7 items-center gap-2 px-2 text-xs">
 							<Plus className="size-3 shrink-0 text-base-400 dark:text-base-500" strokeWidth="2" />
 							<span class="text-base-700 dark:text-base-300">{$i18n.t('Automation created')}</span>
@@ -1139,6 +1272,10 @@
 					{/if}
 					{#if runsLoading && visibleRuns.length === 0}
 						<div class="flex px-2 py-3"><Spinner className="size-3.5" /></div>
+					{:else if visibleRuns.length === 0 && (runsQuery || runsStatus)}
+						<div class="flex h-7 items-center px-2 text-xs text-base-500 dark:text-base-400">
+							{$i18n.t('No results found')}
+						</div>
 					{/if}
 					{#each visibleRuns as run (run.id)}
 						<button
@@ -1206,7 +1343,7 @@
 							{$i18n.t('Show more')}
 						</button>
 					{/if}
-					{#if runsDirection === 'desc' && (!hasMoreRuns || (!runsLoading && runs.length === 0))}
+					{#if runsDirection === 'desc' && !runsQuery && !runsStatus && (!hasMoreRuns || (!runsLoading && runs.length === 0))}
 						<div class="flex h-7 items-center gap-2 px-2 text-xs">
 							<Plus className="size-3 shrink-0 text-base-400 dark:text-base-500" strokeWidth="2" />
 							<span class="text-base-700 dark:text-base-300">{$i18n.t('Automation created')}</span>

@@ -160,7 +160,7 @@ async def process_uploaded_file(
 
             # Detect mis-labeled text files (e.g. .ts → video/mp2t)
             if content_type and content_type.startswith(('image/', 'video/')):
-                if _is_text_file(file_path):
+                if await asyncio.to_thread(_is_text_file, file_path):
                     content_type = 'text/plain'
 
             stt_supported = await Config.get('audio.stt.supported_content_types', [])
@@ -347,7 +347,7 @@ async def upload_file_handler(
     background_tasks: Optional[BackgroundTasks] = None,
     db: Optional[AsyncSession] = None,
 ):
-    log.info('file.content_type: %s %s', file.content_type, process)
+    log.debug('file.content_type: %s %s', file.content_type, process)
 
     if isinstance(metadata, str):
         try:
@@ -931,7 +931,7 @@ async def get_html_file_content_by_id(
 
             # Check if the file already exists in the cache
             if file_path.is_file():
-                log.info('file_path: %s', file_path)
+                log.debug('file_path: %s', file_path)
                 return FileResponse(file_path)
             else:
                 raise HTTPException(

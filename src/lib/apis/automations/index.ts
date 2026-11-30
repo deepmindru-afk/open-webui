@@ -104,6 +104,8 @@ export type AutomationForm = {
 		webhook?: string;
 	};
 	is_active?: boolean;
+	/** Epoch nanoseconds; it never runs after this. */
+	expires_at?: number | null;
 };
 
 export type AutomationRunModel = {
@@ -127,6 +129,7 @@ export type AutomationResponse = {
 	is_active: boolean;
 	last_run_at: number | null;
 	next_run_at: number | null;
+	expires_at?: number | null;
 	/** A code action's state between runs. */
 	state?: any;
 
@@ -449,17 +452,14 @@ export const getAutomationRuns = async (
 	const params = new URLSearchParams({ skip: `${skip}`, limit: `${limit}`, direction });
 	if (query) params.set('query', query);
 	if (status) params.set('status', status);
-	const res = await fetch(
-		`${WEBUI_API_BASE_URL}/automations/${id}/runs?${params}`,
-		{
-			method: 'GET',
-			headers: {
-				Accept: 'application/json',
-				'Content-Type': 'application/json',
-				authorization: `Bearer ${token}`
-			}
+	const res = await fetch(`${WEBUI_API_BASE_URL}/automations/${id}/runs?${params}`, {
+		method: 'GET',
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			authorization: `Bearer ${token}`
 		}
-	)
+	})
 		.then(async (res) => {
 			if (!res.ok) throw await res.json();
 			return res.json();

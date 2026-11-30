@@ -1632,7 +1632,7 @@ def get_images_from_messages(message_list):
 
     for message in reversed(message_list):
         message_images = []
-        for file in message.get('files', []):
+        for file in message.get('files') or []:
             if file.get('type') == 'image':
                 message_images.append(file.get('url'))
             elif is_raster_image_content_type(file.get('content_type')):
@@ -1683,7 +1683,7 @@ def add_file_context(messages: list) -> list:
         # Notes, collections, and chats can be addressed by ID without a URL.
         attached_files = [
             file
-            for file in message.get('files', [])
+            for file in message.get('files') or []
             if isinstance(file, dict)
             and (
                 (isinstance(file.get('url'), str) and file['url'] and not file['url'].startswith('data:'))
@@ -2379,7 +2379,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             for message in form_data['messages']:
                 image_files = [
                     f
-                    for f in message.get('files', [])
+                    for f in message.get('files') or []
                     if f.get('type') == 'image' or is_raster_image_content_type(f.get('content_type'))
                 ]
                 if message.get('role') == 'user' and image_files:
@@ -3057,7 +3057,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 from html import escape
 
                 knowledge_tags = []
-                for item in get_attached_knowledge(model, metadata):
+                for item in await get_attached_knowledge(model, metadata, user):
                     # Chat attachments are already replayed from each user message's files.
                     if item.get('source') == 'chat':
                         continue
@@ -6490,8 +6490,7 @@ async def streaming_chat_response_handler(response, ctx):
                                     for message, content in user_messages:
                                         message['content'] = content
                                 if compacted:
-                                    if user_prompt is not None:
-                                        messages = [message for message in messages if message != user_prompt]
+                                    if user_prompt is not None and user_prompt not in messages:
                                         messages.insert(
                                             1 if messages and messages[0].get('role') == 'system' else 0,
                                             dict(user_prompt),

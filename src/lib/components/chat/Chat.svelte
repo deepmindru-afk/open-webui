@@ -1206,7 +1206,6 @@
 		videoGenerationEnabled = false;
 		selectedVideoModelId = '';
 		prompt = '';
-		messageInput?.setText('');
 		await chatId.set('');
 		await chatTitle.set('');
 		if (embeddedDraft) {
@@ -1225,7 +1224,7 @@
 		await tick();
 		if (embeddedDraft) {
 			({ prompt, files } = embeddedDraft);
-			messageInput?.setText(prompt);
+			if (prompt) messageInput?.setText(prompt);
 		}
 		if (!$mobile) messageInput?.focus({ preventScroll: true });
 		if (embeddedDraft?.submit || initialPrompt) {
@@ -1838,8 +1837,8 @@
 		const connectionId = socket?.id;
 		if (next && socket)
 			socket.emit('events:chat', { chat_id: next, data: { type: 'join' } }, (accepted: boolean) => {
-				if (!socket.connected || socket.id !== connectionId || $chatId !== next) return;
-				if (!accepted) clearPresence();
+				if (accepted || !socket.connected || socket.id !== connectionId || $chatId !== next) return;
+				clearPresence();
 				// A refused join can mean access was lost; the refresh then sends the reader home.
 				void refreshChat();
 			});
@@ -2326,6 +2325,8 @@
 		}
 		joinedChatId = '';
 		syncChatRoom($socket, $chatId, $temporaryChat);
+		// Updates sent while disconnected were missed.
+		void refreshChat();
 		const id = $chatId;
 		const tasks = await getTaskIdsByChatId(localStorage.token, id).catch(() => null);
 		if ($chatId !== id || !tasks) return;
@@ -3581,6 +3582,7 @@
 				// nodes from failed regenerations (#24424, #24157, #20474)
 				sanitizeHistory(history);
 				cachedHistory = cached ? { ...history, messages: { ...history.messages } } : null;
+				if (cached) void refreshChat();
 
 				chatTitle.set(chatContent.title);
 				branchPointMessageId =
@@ -4495,7 +4497,7 @@
 			);
 			toast.message(
 				currentModels.length
-					? `Current model: ${currentModels.join(', ')}`
+					? $i18n.t('Current model: {{models}}', { models: currentModels.join(', ') })
 					: $i18n.t('Model not selected')
 			);
 			messageInput?.setText('');
@@ -4506,7 +4508,7 @@
 
 		const model = ($models ?? []).find((model) => model.id === modelId);
 		if (!model) {
-			toast.error(`Model not found: ${modelId}`);
+			toast.error($i18n.t('Model not found: {{modelId}}', { modelId }));
 			messageInput?.setText('');
 			prompt = '';
 			messageInput?.focus({ preventScroll: true });
@@ -4517,7 +4519,7 @@
 		selectedModels = [model.id];
 		saveControls(selectedModels);
 		saveSessionSelectedModels();
-		toast.success(`Model switched to: ${model.id}`);
+		toast.success($i18n.t('Model switched to: {{modelId}}', { modelId: model.id }));
 		messageInput?.setText('');
 		prompt = '';
 		messageInput?.focus({ preventScroll: true });
@@ -5040,7 +5042,6 @@
 		}
 
 		let _chatId = JSON.parse(JSON.stringify($chatId));
-		_history = structuredClone(_history);
 
 		const responseMessageIds: Record<PropertyKey, string> = {};
 		if (!modelId && atSelectedModel) {

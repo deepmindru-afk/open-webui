@@ -951,7 +951,10 @@ async def get_models(
             )
         except Exception as exc:
             log.debug('Agent discovery unavailable: %s', type(exc).__name__)
-    return {'data': models}
+    try:
+        return JSONResponse({'data': models})
+    except (TypeError, ValueError):
+        return {'data': models}
 
 
 @app.get('/api/models/base')
@@ -1296,7 +1299,7 @@ async def chat_completion(
                 raise HTTPException(400, 'Use one agent at a time in a conversation')
         chat_id = form_data.pop('chat_id', None) or ''
         chat_variables = form_data.pop('chat_variables', None)
-        existing_chat = await Chats.get_chat_by_id(chat_id) if is_saved_chat_id(chat_id) else None
+        existing_chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
         # Also when the user answers or writes in the sub-agent's own chat.
         request.state.subagent = bool(existing_chat and (existing_chat.meta or {}).get('type') == 'subagent')
         if existing_chat and existing_chat.user_id != user.id:
@@ -1597,8 +1600,8 @@ async def chat_completion(
 
                         asyncio.create_task(run_initial_title_generation())
                 else:
-                    chat = await Chats.get_accessible_chat_by_id(chat_id, user, permission='write', chat=existing_chat)
-                    if not chat:
+                    chat = existing_chat
+                    if chat is None or not await Chats.has_chat_access(chat_id, user, permission='write', chat=chat):
                         raise HTTPException(status_code=404, detail=ERROR_MESSAGES.NOT_FOUND)
 
                     user_message = metadata.get('user_message') or {}
@@ -1999,7 +2002,7 @@ async def chat_completion(
                 await event_emitter({'type': 'chat:active', 'data': {'active': True, 'folder_id': folder_id}})
 
         # Automation chat runs must finish before their caller records success.
-        if metadata.get('automation_id') and is_saved_chat_id(chat_id):
+        if metadata.get('automation_id'):
             await asyncio.gather(*chat_tasks.values())
 
         return {
@@ -3244,7 +3247,14 @@ async def readiness_check():
 @app.get('/health/db')
 async def check_db_health():
     """Verify database connectivity by issuing a lightweight ping."""
-    await async_db_ping()
+    try:
+        await async_db_ping()
+    except Exception as e:
+        log.warning('Health check DB ping failed: %r', e)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail='Database not ready',
+        )
     return {'status': True}
 
 

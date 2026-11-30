@@ -224,6 +224,8 @@
 				(selected) => new Set([...selected].filter((id) => !succeeded.has(id)))
 			);
 			if (succeeded.size > 0) {
+				// $i18n.t('{{count}} chats archived.', { count })
+				// $i18n.t('{{count}} chats deleted.', { count })
 				toast.success(
 					$i18n.t(action === 'archive' ? '{{count}} chats archived.' : '{{count}} chats deleted.', {
 						count: succeeded.size
@@ -743,9 +745,11 @@
 
 	const refreshChatRows = async () => {
 		markFolderChatsDirty();
-		const result = await refreshChatList(localStorage.token, { refreshPinned: true });
+		const [result] = await Promise.all([
+			refreshChatList(localStorage.token, { refreshPinned: true }),
+			initFolders()
+		]);
 		if (result.accepted) {
-			await initFolders();
 			await Promise.all(Object.values(folderRegistry).map((folder) => folder?.setFolderItems?.()));
 			chatListReady = true;
 		}
