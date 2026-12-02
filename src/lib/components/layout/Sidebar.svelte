@@ -1397,7 +1397,7 @@
 							aria-label={`${$i18n.t('Open Sidebar')}${$config?.features?.enable_notifications && $inboxCount ? ` · ${$i18n.t('Notifications')} (${$inboxCount})` : ''}`}
 						>
 							<div
-								class="self-center relative flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-lg transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
+								class="self-center relative flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
 							>
 								<!-- LICENSE covers this Open WebUI sidebar logo.
 							Do not alter, remove, obscure, or replace it except as LICENSE permits:
@@ -1419,7 +1419,7 @@
 					<div class="">
 						<Tooltip content={$i18n.t('New Chat')} placement="right">
 							<a
-								class=" cursor-pointer flex size-8 items-center justify-center transition group"
+								class=" cursor-pointer flex h-7.5 w-8 items-center justify-center transition group"
 								href="/"
 								draggable="false"
 								on:click={async (e) => {
@@ -1431,9 +1431,9 @@
 								aria-label={$i18n.t('New Chat')}
 							>
 								<div
-									class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-lg transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
+									class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
 								>
-									<EditPencilIcon className="size-4" strokeWidth="1.5" />
+									<EditPencilIcon className="size-3.75" strokeWidth="1.5" />
 								</div>
 							</a>
 						</Tooltip>
@@ -1442,7 +1442,7 @@
 					<div>
 						<Tooltip content={$i18n.t('Search')} placement="right">
 							<button
-								class=" cursor-pointer flex size-8 items-center justify-center transition group"
+								class=" cursor-pointer flex h-7.5 w-8 items-center justify-center transition group"
 								on:click={(e) => {
 									e.stopImmediatePropagation();
 									e.preventDefault();
@@ -1453,9 +1453,9 @@
 								aria-label={$i18n.t('Search')}
 							>
 								<div
-									class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-lg transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
+									class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
 								>
-									<SearchIcon className="size-4" strokeWidth="1.5" />
+									<SearchIcon className="size-3.75" strokeWidth="1.5" />
 								</div>
 							</button>
 						</Tooltip>
@@ -1467,7 +1467,7 @@
 							<div class="">
 								<Tooltip content={$i18n.t(meta.label)} placement="right">
 									<a
-										class=" cursor-pointer flex size-8 items-center justify-center transition group"
+										class=" cursor-pointer flex h-7.5 w-8 items-center justify-center transition group"
 										href={meta.href}
 										on:click={async (e) => {
 											e.stopImmediatePropagation();
@@ -1479,18 +1479,18 @@
 										aria-label={$i18n.t(meta.label)}
 									>
 										<div
-											class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-lg transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
+											class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
 										>
 											{#if itemId === 'notes'}
-												<NotesIcon className="size-4" strokeWidth="1.5" />
+												<NotesIcon className="size-3.75" strokeWidth="1.5" />
 											{:else if itemId === 'workspace'}
-												<WorkspaceIcon className="size-4" strokeWidth="1.5" />
+												<WorkspaceIcon className="size-3.75" strokeWidth="1.5" />
 											{:else if itemId === 'automations'}
-												<ClockIcon className="size-4" strokeWidth="1.5" />
+												<ClockIcon className="size-3.75" strokeWidth="1.5" />
 											{:else if itemId === 'calendar'}
-												<CalendarIcon className="size-4" strokeWidth="1.5" />
+												<CalendarIcon className="size-3.75" strokeWidth="1.5" />
 											{:else if itemId === 'playground'}
-												<CodeIcon className="size-4" strokeWidth="1.5" />
+												<CodeIcon className="size-3.75" strokeWidth="1.5" />
 											{/if}
 										</div>
 									</a>
@@ -1512,7 +1512,7 @@
 									aria-label={$i18n.t('User menu')}
 								>
 									<div
-										class="self-center relative flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-lg transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
+										class="self-center relative flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
 									>
 										<img
 											src={`${WEBUI_API_BASE_URL}/users/${$user?.id}/profile/image`}
@@ -1665,14 +1665,14 @@
 						<div class="px-1 flex justify-center text-base-700 dark:text-base-300">
 							<a
 								id="sidebar-new-chat-button"
-								class="group grow flex items-center space-x-2 rounded-xl px-2 py-1.5 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
+								class="group grow flex items-center space-x-2 rounded-xl h-7.5 px-2 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
 								href="/"
 								draggable="false"
 								on:click={newChatHandler}
 								aria-label={$i18n.t('New Chat')}
 							>
 								<div class="self-center flex size-4 shrink-0 items-center justify-center">
-									<EditPencilIcon className="size-4" strokeWidth="1.5" />
+									<EditPencilIcon className="size-3.75" strokeWidth="1.5" />
 								</div>
 
 								<div class="flex flex-1 self-center translate-y-[0.5px]">
@@ -1686,7 +1686,7 @@
 						<div class="px-1 flex justify-center text-base-700 dark:text-base-300">
 							<button
 								id="sidebar-search-button"
-								class="group grow flex items-center space-x-2 rounded-xl px-2 py-1.5 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
+								class="group grow flex items-center space-x-2 rounded-xl h-7.5 px-2 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
 								on:click={() => {
 									showSearch.set(true);
 								}}
@@ -1694,7 +1694,7 @@
 								aria-label={$i18n.t('Search')}
 							>
 								<div class="self-center flex size-4 shrink-0 items-center justify-center">
-									<SearchIcon strokeWidth="1.5" className="size-4" />
+									<SearchIcon strokeWidth="1.5" className="size-3.75" />
 								</div>
 
 								<div class="flex flex-1 self-center translate-y-[0.5px]">
@@ -1714,7 +1714,7 @@
 									>
 										<a
 											id="sidebar-{itemId}-button"
-											class="grow flex items-center space-x-2 rounded-xl px-2 py-1.5 transition hover:bg-base-100 dark:hover:bg-base-900"
+											class="grow flex items-center space-x-2 rounded-xl h-7.5 px-2 transition hover:bg-base-100 dark:hover:bg-base-900"
 											href={meta.href}
 											on:click={itemClickHandler}
 											draggable="true"
@@ -1722,15 +1722,15 @@
 										>
 											<div class="self-center flex size-4 shrink-0 items-center justify-center">
 												{#if itemId === 'notes'}
-													<NotesIcon className="size-4" strokeWidth="1.5" />
+													<NotesIcon className="size-3.75" strokeWidth="1.5" />
 												{:else if itemId === 'workspace'}
-													<WorkspaceIcon className="size-4" strokeWidth="1.5" />
+													<WorkspaceIcon className="size-3.75" strokeWidth="1.5" />
 												{:else if itemId === 'automations'}
-													<ClockIcon className="size-4" strokeWidth="1.5" />
+													<ClockIcon className="size-3.75" strokeWidth="1.5" />
 												{:else if itemId === 'calendar'}
-													<CalendarIcon className="size-4" strokeWidth="1.5" />
+													<CalendarIcon className="size-3.75" strokeWidth="1.5" />
 												{:else if itemId === 'playground'}
-													<CodeIcon className="size-4" strokeWidth="1.5" />
+													<CodeIcon className="size-3.75" strokeWidth="1.5" />
 												{/if}
 											</div>
 

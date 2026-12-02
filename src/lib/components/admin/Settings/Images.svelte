@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ModelSettingsSection from '$lib/components/workspace/Models/ModelSettingsSection.svelte';
 	import { toast } from 'svelte-sonner';
 	import { createEventDispatcher, onMount, getContext } from 'svelte';
 
@@ -145,7 +146,7 @@
 	<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pr-1.5">
 		{#if config}
 			<div class="flex flex-col">
-				<AdminSettingSection first>
+				<AdminSettingSection title={$i18n.t('Images')} first>
 					<AdminSettingRow
 						label={$i18n.t('settings.admin.images.imageGeneration.label')}
 						description={$i18n.t('settings.admin.images.imageGeneration.description')}
@@ -165,7 +166,7 @@
 					{#if config.ENABLE_IMAGE_GENERATION || config.ENABLE_IMAGE_EDIT}
 						<div>
 							<div class="mb-2 flex items-center justify-between gap-4">
-								<div class="text-xs text-base-600 dark:text-base-400">
+								<div class="text-xs text-base-800 dark:text-base-200">
 									{$i18n.t('settings.admin.images.manageImageConnections.label')}
 								</div>
 
@@ -202,71 +203,69 @@
 							</div>
 						</div>
 					{/if}
-				</AdminSettingSection>
 
-				{#if config.ENABLE_IMAGE_GENERATION || config.ENABLE_IMAGE_EDIT}
-					<AdminSettingSection
-						title={$i18n.t('settings.admin.images.sections.defaultModels.title')}
-					>
-						{#if config.ENABLE_IMAGE_GENERATION}
-							<AdminSettingRow
-								label={$i18n.t('settings.admin.images.defaultGenerationModel.label')}
-								description={$i18n.t('settings.admin.images.defaultGenerationModel.description')}
-								let:labelId
-							>
-								<SettingsSelect
-									id={`${labelId}-control`}
-									bind:value={config.IMAGE_GENERATION_DEFAULT_MODEL}
-								>
-									<option value="">{$i18n.t('First available')}</option>
-									{#each generationModelOptions as option (option.value)}
-										<option value={option.value}>{option.label}</option>
-									{/each}
-								</SettingsSelect>
-							</AdminSettingRow>
-						{/if}
-
-						{#if config.ENABLE_IMAGE_EDIT}
-							<AdminSettingRow
-								label={$i18n.t('settings.admin.images.defaultEditModel.label')}
-								description={$i18n.t('settings.admin.images.defaultEditModel.description')}
-								let:labelId
-							>
-								<SettingsSelect
-									id={`${labelId}-control`}
-									bind:value={config.IMAGE_EDIT_DEFAULT_MODEL}
-								>
-									<option value="">{$i18n.t('First available')}</option>
-									{#each editModelOptions as option (option.value)}
-										<option value={option.value}>{option.label}</option>
-									{/each}
-								</SettingsSelect>
-							</AdminSettingRow>
-						{/if}
-					</AdminSettingSection>
-				{/if}
-
-				{#if config.ENABLE_IMAGE_GENERATION}
-					<AdminSettingSection title={$i18n.t('settings.admin.images.sections.legacy.title')}>
+					{#if config.ENABLE_IMAGE_GENERATION}
 						<AdminSettingRow
-							label={$i18n.t('settings.admin.images.imagePromptGeneration.label')}
-							description={$i18n.t('settings.admin.images.imagePromptGeneration.legacyDescription')}
+							label={$i18n.t('settings.admin.images.defaultGenerationModel.label')}
+							description={$i18n.t('settings.admin.images.defaultGenerationModel.description')}
 							let:labelId
 						>
-							<Switch
-								bind:state={config.ENABLE_IMAGE_PROMPT_GENERATION}
-								ariaLabelledbyId={labelId}
-							/>
+							<SettingsSelect
+								id={`${labelId}-control`}
+								bind:value={config.IMAGE_GENERATION_DEFAULT_MODEL}
+							>
+								<option value="">{$i18n.t('First available')}</option>
+								{#each generationModelOptions as option (option.value)}
+									<option value={option.value}>{option.label}</option>
+								{/each}
+							</SettingsSelect>
 						</AdminSettingRow>
-					</AdminSettingSection>
-				{/if}
+					{/if}
+
+					{#if config.ENABLE_IMAGE_EDIT}
+						<AdminSettingRow
+							label={$i18n.t('settings.admin.images.defaultEditModel.label')}
+							description={$i18n.t('settings.admin.images.defaultEditModel.description')}
+							let:labelId
+						>
+							<SettingsSelect
+								id={`${labelId}-control`}
+								bind:value={config.IMAGE_EDIT_DEFAULT_MODEL}
+							>
+								<option value="">{$i18n.t('First available')}</option>
+								{#each editModelOptions as option (option.value)}
+									<option value={option.value}>{option.label}</option>
+								{/each}
+							</SettingsSelect>
+						</AdminSettingRow>
+					{/if}
+
+					{#if config.ENABLE_IMAGE_GENERATION}
+						<ModelSettingsSection label={$i18n.t('settings.admin.images.sections.legacy.title')}>
+							<div class="flex flex-col gap-2">
+								<AdminSettingRow
+									label={$i18n.t('settings.admin.images.imagePromptGeneration.label')}
+									description={$i18n.t(
+										'settings.admin.images.imagePromptGeneration.legacyDescription'
+									)}
+									let:labelId
+								>
+									<Switch
+										bind:state={config.ENABLE_IMAGE_PROMPT_GENERATION}
+										ariaLabelledbyId={labelId}
+									/>
+								</AdminSettingRow>
+							</div>
+						</ModelSettingsSection>
+					{/if}
+				</AdminSettingSection>
 
 				<Videos bind:this={videos} bind:config={videoConfig} bind:savedConfig={videoSavedConfig} />
 			</div>
 		{/if}
 	</div>
 
-	<div class="flex justify-end pt-6 text-sm font-normal">
+	<div class="flex justify-end pt-3 text-sm font-normal">
 		<AdminSettingSaveButton
 			settings={config && { ...config, ...videoConfig }}
 			savedConfig={savedConfig && { ...savedConfig, ...videoSavedConfig }}

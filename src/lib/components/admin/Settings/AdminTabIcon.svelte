@@ -3,6 +3,7 @@
 	import Cpu from '$lib/components/icons/Cpu.svelte';
 	import Database from '$lib/components/icons/Database.svelte';
 	import Globe from '$lib/components/icons/Globe.svelte';
+	import Grid from '$lib/components/icons/Grid.svelte';
 	import Group from '$lib/components/icons/Group.svelte';
 	import Link from '$lib/components/icons/Link.svelte';
 	import Lock from '$lib/components/icons/Lock.svelte';
@@ -12,6 +13,7 @@
 	import Puzzle from '$lib/components/icons/Puzzle.svelte';
 	import SettingsAlt from '$lib/components/icons/SettingsAlt.svelte';
 	import SoundHigh from '$lib/components/icons/SoundHigh.svelte';
+	import Sparkles from '$lib/components/icons/Sparkles.svelte';
 	import StatsUpSquare from '$lib/components/icons/StatsUpSquare.svelte';
 	import Terminal from '$lib/components/icons/Terminal.svelte';
 
@@ -22,6 +24,10 @@
 
 {#if id === 'general'}
 	<SettingsAlt {className} {strokeWidth} />
+{:else if id === 'features'}
+	<Grid {className} {strokeWidth} />
+{:else if id === 'tasks'}
+	<Sparkles {className} {strokeWidth} />
 {:else if id === 'authentication'}
 	<Lock {className} {strokeWidth} />
 {:else if id === 'connections'}

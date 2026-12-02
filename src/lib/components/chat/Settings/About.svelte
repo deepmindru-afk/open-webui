@@ -64,19 +64,19 @@
 
 <div id="tab-about" class="flex flex-col h-full justify-between text-sm">
 	<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pr-1.5">
-		<!-- LICENSE covers this Open WebUI About identifier.
-		Do not alter, remove, obscure, or replace it except as LICENSE permits:
-		https://docs.openwebui.com/license. -->
-		<UserSettingSection
-			title={`${$WEBUI_NAME} ${$i18n.t('settings.personal.about.sections.version.title')}`}
-			first
-		>
+		<UserSettingSection title={$i18n.t('settings.personal.about.title')} first>
 			<UserSettingRow description={$i18n.t('settings.personal.about.seeWhatSNew.description')}>
-				<div slot="label" class="flex flex-col text-xs text-base-600 dark:text-base-400">
+				<div slot="label" class="flex flex-col gap-1 text-xs text-base-800 dark:text-base-200">
+					<!-- LICENSE covers this Open WebUI About identifier.
+					Do not alter, remove, obscure, or replace it except as LICENSE permits:
+					https://docs.openwebui.com/license. -->
+					<div>
+						{`${$WEBUI_NAME} ${$i18n.t('settings.personal.about.sections.version.title')}`}
+					</div>
 					<div
 						class="flex flex-wrap {($settings?.highContrastMode ?? false)
 							? 'items-center'
-							: ''} gap-1"
+							: ''} gap-1 text-base-500 dark:text-base-400"
 					>
 						<BuildVersion />
 
@@ -138,7 +138,7 @@
 					<span class="capitalize">{$config?.license_metadata?.organization_name}</span>
 				</div>
 			{:else}
-				<div class="flex flex-wrap gap-x-1.5 gap-y-1 text-xs text-base-400 dark:text-base-600">
+				<div class="flex flex-wrap gap-x-1.5 gap-y-1 text-xs text-base-500 dark:text-base-400">
 					{#each communityLinks as [label, href], idx}
 						{#if idx > 0}<span aria-hidden="true">·</span>{/if}
 						<a class="hover:text-base-700 dark:hover:text-base-400" {href} target="_blank"
@@ -158,7 +158,7 @@
 		{/if}
 
 		<UserSettingSection>
-			<div class="text-xs text-base-400 dark:text-base-500">
+			<div class="text-xs text-base-500 dark:text-base-400">
 				{$i18n.t('Emoji graphics provided by')}
 				<a href="https://github.com/jdecked/twemoji" target="_blank">Twemoji</a>, {$i18n.t(
 					'licensed under'
@@ -166,7 +166,7 @@
 				<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC-BY 4.0</a>.
 			</div>
 
-			<div class="text-xs text-base-400 dark:text-base-500">
+			<div class="text-xs text-base-500 dark:text-base-400">
 				<!-- LICENSE covers this Open WebUI copyright attribution.
 				Do not alter, remove, obscure, or replace it except as LICENSE permits:
 				https://docs.openwebui.com/license. -->
@@ -178,7 +178,7 @@
 				>
 			</div>
 
-			<div class="text-xs text-base-400 dark:text-base-500">
+			<div class="text-xs text-base-500 dark:text-base-400">
 				{$i18n.t('Created by')}
 				<a class="text-base-500 dark:text-base-400" href="https://github.com/tjbck" target="_blank"
 					>Tim J. Baek</a

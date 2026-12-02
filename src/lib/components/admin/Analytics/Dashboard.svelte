@@ -347,7 +347,7 @@
 	}
 </script>
 
-<div class="flex flex-wrap items-center justify-between mb-3 gap-x-4 gap-y-2">
+<div class="flex flex-wrap items-center justify-between mb-1 gap-x-4 gap-y-2">
 	<h2 class="text-sm font-normal text-base-900 dark:text-base-0 shrink-0">
 		{$i18n.t('Analytics')}
 	</h2>
@@ -727,7 +727,7 @@
 															(item) => item.id === model.model_id
 														)?.info?.updated_at}"
 														alt={model.name}
-														class="size-5 rounded-full object-cover shrink-0"
+														class="size-5 rounded-md object-cover shrink-0"
 														on:error={(e) => {
 															// LICENSE covers this Open WebUI fallback logo.
 															// Do not alter, remove, obscure, or replace it except as LICENSE permits:
@@ -965,7 +965,7 @@
 				{/if}
 			</div>
 		</div>
-		<div class="mt-2 text-[0.6875rem] text-base-400 dark:text-base-500">
+		<div class="mt-2 text-[0.6875rem] text-base-500 dark:text-base-400">
 			{$i18n.t('Message counts are based on assistant responses.')}
 			{$i18n.t('Token counts are estimates and may not reflect actual API usage')}
 		</div>

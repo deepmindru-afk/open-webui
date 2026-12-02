@@ -33,8 +33,16 @@
 	import { copyToClipboard } from '$lib/utils';
 	import { updateUserSettings } from '$lib/apis/users';
 
-	import { getModels } from '$lib/apis';
-	import { getModelsConfig, setModelsConfig } from '$lib/apis/configs';
+	import { getBackendConfig, getModels } from '$lib/apis';
+	import {
+		getConnectionsConfig,
+		getModelsConfig,
+		setConnectionsConfig,
+		setModelsConfig
+	} from '$lib/apis/configs';
+	import ArrowPath from '$lib/components/icons/ArrowPath.svelte';
+	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
+	import AdminSettingRow from './AdminSettingRow.svelte';
 	import Search from '$lib/components/icons/Search.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import FilterMenu from '$lib/components/workspace/common/FilterMenu.svelte';
@@ -661,8 +669,8 @@
 		}
 
 		if (isPresetModel(model)) {
-			showSettings.set(false);
 			await goto(`/workspace/models/edit?id=${encodeURIComponent(model.id)}`);
+			showSettings.set(false);
 			return;
 		}
 
@@ -677,8 +685,8 @@
 			id: `${model.id}-clone`,
 			name: `${model.name} (Clone)`
 		});
-		showSettings.set(false);
 		await goto('/workspace/models/create');
+		showSettings.set(false);
 	};
 
 	const exportModelHandler = async (model) => {
@@ -704,7 +712,42 @@
 		await updateUserSettings(localStorage.token, { ui: { pinnedModels: $settings.pinnedModels } });
 	};
 
+	// Cached base model list, saved on its own like it was on the Connections page.
+	let connectionsConfig: any = null;
+	let modelListRefreshing = false;
+	let showAdvanced = false;
+
+	const updateConnectionsHandler = async () => {
+		const res = await setConnectionsConfig(localStorage.token, connectionsConfig).catch((error) => {
+			toast.error(`${error}`);
+		});
+
+		if (res) {
+			toast.success($i18n.t('Connections settings updated'));
+			_models.set(await getModels(localStorage.token, false, true));
+			await config.set(await getBackendConfig());
+		}
+	};
+
+	const refreshModelListHandler = async () => {
+		modelListRefreshing = true;
+
+		try {
+			_models.set(await getModels(localStorage.token, false, true));
+			toast.success($i18n.t('Model list refreshed'));
+		} catch (error) {
+			toast.error(`${error}`);
+		} finally {
+			modelListRefreshing = false;
+		}
+	};
+
 	onMount(async () => {
+		if ($user?.role === 'admin') {
+			getConnectionsConfig(localStorage.token)
+				.then((res) => (connectionsConfig = res))
+				.catch((error) => console.error(error));
+		}
 		await init();
 
 		const onKeyDown = (event) => {
@@ -813,14 +856,12 @@
 			{/if}
 
 			<div class="flex min-h-0 flex-1 flex-col space-y-1">
-				<div class="flex h-8 shrink-0 items-center w-full gap-2">
-					<div class="flex min-w-0 flex-1 items-center">
-						<div class=" self-center ml-1 mr-3">
-							<Search className="size-3.5" />
-						</div>
+				<div class="flex shrink-0 items-center w-full gap-2">
+					<div class="flex min-w-0 flex-1 items-center gap-1.5">
+						<Search className="size-3.5 shrink-0 text-base-400 dark:text-base-600" />
 						<input
 							data-settings-search
-							class=" w-full text-sm py-1 rounded-r-xl outline-hidden bg-transparent"
+							class="min-w-0 flex-1 bg-transparent py-0.5 text-xs text-base-700 outline-hidden placeholder:text-base-300 dark:text-base-300 dark:placeholder:text-base-700"
 							bind:value={searchValue}
 							placeholder={$i18n.t('Search Models')}
 							aria-label={$i18n.t('Search Models')}
@@ -1019,15 +1060,15 @@
 					{#if filteredModels.length > 0}
 						{#each filteredModels as model, modelIdx (`${model.id}-${modelIdx}`)}
 							<div
-								class="group/setting-row flex cursor-pointer transition w-full px-2 py-1 rounded-xl hover:bg-base-50/70 dark:hover:bg-base-850/50 {model
+								class="group/setting-row flex cursor-pointer transition w-full py-0.5 rounded-lg hover:bg-base-50/70 dark:hover:bg-base-850/50 {model
 									?.meta?.hidden
 									? 'opacity-50 dark:opacity-50'
 									: ''}"
 								id="model-item-{model.id}"
 							>
-								<div class="self-center pr-1 -ml-1 text-base-400 dark:text-base-600">
+								<div class="self-center pr-1 text-base-400 dark:text-base-600">
 									<Tooltip content={$i18n.t('Drag to reorder')}>
-										<EllipsisVertical className="size-4 cursor-move model-item-handle" />
+										<EllipsisVertical className="size-3.5 cursor-move model-item-handle" />
 									</Tooltip>
 								</div>
 
@@ -1048,7 +1089,7 @@
 												<img
 													src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model.id}&lang=${$i18n.language}&v=${model.updated_at}`}
 													alt={$i18n.t('modelfile profile')}
-													class=" rounded-xl size-7 object-cover"
+													class=" rounded-md size-5 object-cover"
 													loading="lazy"
 													decoding="async"
 													on:error={(e) => {
@@ -1079,11 +1120,9 @@
 											className="min-w-0 flex-1"
 											placement="top-start"
 										>
-											<div
-												class="flex min-w-0 items-center gap-1.5 text-[0.8125rem] font-normal leading-4"
-											>
+											<div class="flex min-w-0 items-center gap-1.5 text-xs font-normal leading-4">
 												<span
-													class="min-w-0 truncate text-base-600 dark:text-base-400 transition-colors duration-150 group-hover/setting-row:text-base-900 group-focus-within/setting-row:text-base-900 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white"
+													class="min-w-0 truncate text-base-800 dark:text-base-200 transition-colors duration-150 group-hover/setting-row:text-base-900 group-focus-within/setting-row:text-base-900 dark:group-hover/setting-row:text-white dark:group-focus-within/setting-row:text-white"
 													>{model.name}</span
 												>
 
@@ -1318,9 +1357,67 @@
 						bind:dirty={modelDefaultsDirty}
 						initHandler={init}
 					/>
+
+					{#if connectionsConfig}
+						<div class="shrink-0 -mx-1">
+							<button
+								class="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1.5 text-left text-xs font-normal text-base-600 focus-visible:outline focus-visible:outline-2 dark:text-base-400"
+								type="button"
+								aria-expanded={showAdvanced}
+								on:click={() => (showAdvanced = !showAdvanced)}
+							>
+								<span>{$i18n.t('Advanced')}</span>
+								<ChevronRight
+									className={`size-3 text-base-400 transition-transform ${showAdvanced ? 'rotate-90' : ''}`}
+								/>
+							</button>
+
+							{#if showAdvanced}
+								<div class="flex flex-col gap-2 pb-2 pl-4 pr-1 pt-1">
+									<AdminSettingRow
+										label={$i18n.t('settings.admin.connections.cacheBaseModelList.label')}
+										description={$i18n.t(
+											'settings.admin.connections.cacheBaseModelList.description'
+										)}
+										let:labelId
+									>
+										<div class="flex items-center gap-1.5">
+											{#if connectionsConfig.ENABLE_BASE_MODELS_CACHE}
+												<Tooltip
+													content={$i18n.t('settings.admin.connections.refreshModels.label')}
+												>
+													<button
+														class="flex size-6 items-center justify-center rounded-lg text-base-400 transition-colors hover:bg-base-1000/5 hover:text-base-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-base-600 dark:hover:bg-base-0/5 dark:hover:text-base-300"
+														type="button"
+														disabled={modelListRefreshing}
+														on:click={refreshModelListHandler}
+														aria-label={$i18n.t('settings.admin.connections.refreshModels.label')}
+													>
+														{#if modelListRefreshing}
+															<Spinner className="size-3.5" />
+														{:else}
+															<ArrowPath className="size-4" />
+														{/if}
+													</button>
+												</Tooltip>
+											{/if}
+
+											<Switch
+												bind:state={connectionsConfig.ENABLE_BASE_MODELS_CACHE}
+												on:change={async () => {
+													updateConnectionsHandler();
+												}}
+												ariaLabelledbyId={labelId}
+											/>
+										</div>
+									</AdminSettingRow>
+								</div>
+							{/if}
+						</div>
+					{/if}
 				</div>
 
-				<div class="flex justify-end pt-6 text-sm font-normal">
+				<div class="flex justify-end pt-3 text-sm font-normal">
 					<button
 						class="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-base-900 px-2.5 text-xs font-normal text-base-0 transition hover:bg-base-1000 disabled:opacity-60 dark:bg-base-100 dark:text-base-900 dark:hover:bg-base-0 disabled:cursor-not-allowed"
 						type="button"
