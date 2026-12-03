@@ -52,6 +52,10 @@
 
 	export let dirty = false;
 	$: dirty = getChangedKeys(savedConfig, settings).length > 0;
+	// An empty engine would show an empty dropdown; start from the default engine.
+	$: if (adminConfig?.ENABLE_TOOL_SANDBOX && !adminConfig.TOOL_SANDBOX_ENGINE) {
+		adminConfig.TOOL_SANDBOX_ENGINE = 'monty';
+	}
 	$: settings = {
 		...adminConfig,
 		...chatConfig,
@@ -69,10 +73,13 @@
 		SKILL_PREVIEW_MAX_CHARS: $i18n.t('settings.admin.general.skillPreviewMaxChars.label'),
 		VIEW_CHAT_MAX_CHARS: $i18n.t('settings.admin.general.viewChatMaxChars.label'),
 		TOOL_OUTPUT_MAX_CHARS: $i18n.t('settings.admin.general.toolOutputMaxChars.label'),
+		ENABLE_TOOL_SANDBOX: $i18n.t('settings.admin.general.toolSandbox.label'),
+		TOOL_SANDBOX_ENGINE: $i18n.t('settings.admin.general.toolSandboxEngine.label'),
 		ENABLE_NOTES: $i18n.t('settings.admin.general.notes.label'),
 		ENABLE_COMMENTS: $i18n.t('settings.admin.general.comments.label'),
 		ENABLE_NOTIFICATIONS: $i18n.t('settings.admin.general.notifications.label'),
 		ENABLE_CHANNELS: $i18n.t('settings.admin.general.channels.label'),
+		ENABLE_TEAMS: $i18n.t('settings.admin.general.teams.label'),
 		ENABLE_ENCRYPTED_CHANNELS: $i18n.t('settings.admin.general.encryptedChannels.label'),
 		CHANNEL_MODEL_RESPONSE_MODE: $i18n.t('settings.admin.general.modelResponseMode.label'),
 		ENABLE_APPS: $i18n.t('settings.admin.general.apps.label'),
@@ -304,6 +311,13 @@
 						</SettingsSelect>
 					</AdminSettingRow>
 				{/if}
+				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.teams.label')}
+					description={$i18n.t('settings.admin.general.teams.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_TEAMS} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
 				<AdminSettingRow
 					label={$i18n.t('settings.admin.general.userStatus.label')}
 					description={$i18n.t('settings.admin.general.userStatus.description')}
@@ -592,6 +606,25 @@
 					/>
 				</AdminSettingRow>
 				<AdminSettingRow
+					label={$i18n.t('settings.admin.general.toolSandbox.label')}
+					description={$i18n.t('settings.admin.general.toolSandbox.description')}
+					let:labelId
+				>
+					<Switch bind:state={adminConfig.ENABLE_TOOL_SANDBOX} ariaLabelledbyId={labelId} />
+				</AdminSettingRow>
+				{#if adminConfig.ENABLE_TOOL_SANDBOX}
+					<AdminSettingRow
+						label={$i18n.t('settings.admin.general.toolSandboxEngine.label')}
+						description={$i18n.t('settings.admin.general.toolSandboxEngine.description')}
+						labelClassName="text-base-500 dark:text-base-400"
+						let:labelId
+					>
+						<SettingsSelect bind:value={adminConfig.TOOL_SANDBOX_ENGINE} aria-labelledby={labelId}>
+							<option value="monty">Monty</option>
+						</SettingsSelect>
+					</AdminSettingRow>
+				{/if}
+				<AdminSettingRow
 					label={$i18n.t('settings.admin.interface.toolCallLabels.label')}
 					description={$i18n.t('settings.admin.interface.toolCallLabels.description')}
 					let:labelId
@@ -792,7 +825,7 @@
 							{$i18n.t('settings.admin.interface.toolSearchEmbeddings.description', {
 								model: toolSearchEmbeddingModel || $i18n.t('Not configured')
 							})}
-							<a class="underline" href="/admin/settings/documents">
+							<a class="underline" href="/settings/admin/documents">
 								{$i18n.t('settings.admin.interface.toolSearchEmbeddings.settings')}
 							</a>
 						</p>

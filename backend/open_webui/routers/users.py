@@ -90,6 +90,8 @@ async def get_users(
     order_by: str | None = None,
     direction: str | None = None,
     page: int | None = 1,
+    role: str | None = None,
+    group_id: str | None = None,
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
@@ -101,6 +103,11 @@ async def get_users(
     filter = {}
     if query:
         filter['query'] = query
+    if role:
+        filter['roles'] = [role]
+    if group_id:
+        # Includes members inherited from sub-groups, as the group page lists them.
+        filter['group_ids'] = [group_id]
 
     result = await Users.get_users(
         filter=filter,
@@ -249,6 +256,7 @@ class SharingPermissions(BaseModel):
 class AccessGrantsPermissions(BaseModel):
     allow_users: bool = True
     allow_groups: bool = True
+    allow_teams: bool = True
 
 
 class ChatPermissions(BaseModel):
@@ -283,6 +291,7 @@ class FeaturesPermissions(BaseModel):
     notes: bool = True
     channels: bool = True
     encrypted_channels: bool = False
+    teams: bool = False
     folders: bool = True
 
     web_search: bool = True

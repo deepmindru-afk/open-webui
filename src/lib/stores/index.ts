@@ -7,6 +7,7 @@ import {
 import { APP_NAME } from '$lib/constants';
 import { type Writable, derived, get, writable } from 'svelte/store';
 import type { CommentTarget } from '$lib/apis/comments';
+import type { Team } from '$lib/apis/teams';
 import type { ModelConfig } from '$lib/apis';
 import type { Banner } from '$lib/types';
 import type { FolderDetails } from './folderStates';
@@ -83,6 +84,8 @@ type ChannelListItem = {
 
 export const channels = writable<ChannelListItem[]>([]);
 export const channelId = writable(null);
+
+export const teams = writable<Team[]>([]);
 
 export {
 	chats,
@@ -228,6 +231,8 @@ export const temporaryChat = writable(false);
 export const openEmbeddedChatIds = writable<Set<string>>(new Set());
 /** The saved chat whose tab is in front, when it is not the main chat. */
 export const activeChatTabId = writable<string | null>(null);
+/** A prompt the next new main chat sends. Set only by in-app actions, never from the URL. */
+export const newChatPrompt = writable<string | null>(null);
 export const chatTabRequest = writable<
 	{ parentChatId: string; prompt: string } | { folderId: string; chatId?: string } | null
 >(null);
@@ -506,6 +511,8 @@ type Config = {
 		enable_comments?: boolean;
 		enable_notifications?: boolean;
 		enable_channels?: boolean;
+		enable_teams?: boolean;
+		enable_folders?: boolean;
 		enable_user_webhooks?: boolean;
 		enable_automations?: boolean;
 		enable_automation_webhooks?: boolean;

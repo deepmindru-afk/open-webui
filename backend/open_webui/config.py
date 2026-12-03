@@ -1877,6 +1877,9 @@ USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS = (
 USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_GROUPS = (
     os.getenv('USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_GROUPS', 'True').lower() == 'true'
 )
+USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS = (
+    os.getenv('USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS', 'True').lower() == 'true'
+)
 
 
 USER_PERMISSIONS_CHAT_CONTROLS = os.getenv('USER_PERMISSIONS_CHAT_CONTROLS', 'True').lower() == 'true'
@@ -1957,6 +1960,8 @@ USER_PERMISSIONS_FEATURES_NOTES = os.getenv('USER_PERMISSIONS_FEATURES_NOTES', '
 
 USER_PERMISSIONS_FEATURES_CHANNELS = os.getenv('USER_PERMISSIONS_FEATURES_CHANNELS', 'True').lower() == 'true'
 
+USER_PERMISSIONS_FEATURES_TEAMS = os.getenv('USER_PERMISSIONS_FEATURES_TEAMS', 'False').lower() == 'true'
+
 USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS = (
     os.getenv('USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS', 'False').lower() == 'true'
 )
@@ -2018,6 +2023,7 @@ DEFAULT_USER_PERMISSIONS = {
     'access_grants': {
         'allow_users': USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_USERS,
         'allow_groups': USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_GROUPS,
+        'allow_teams': USER_PERMISSIONS_ACCESS_GRANTS_ALLOW_TEAMS,
     },
     'chat': {
         'controls': USER_PERMISSIONS_CHAT_CONTROLS,
@@ -2049,6 +2055,7 @@ DEFAULT_USER_PERMISSIONS = {
         'notes': USER_PERMISSIONS_FEATURES_NOTES,
         'folders': USER_PERMISSIONS_FEATURES_FOLDERS,
         'channels': USER_PERMISSIONS_FEATURES_CHANNELS,
+        'teams': USER_PERMISSIONS_FEATURES_TEAMS,
         'encrypted_channels': USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS,
         # Chat features
         'web_search': USER_PERMISSIONS_FEATURES_WEB_SEARCH,
@@ -2090,7 +2097,16 @@ TOOL_OUTPUT_MAX_CHARS = int(os.environ['TOOL_OUTPUT_MAX_CHARS']) if os.getenv('T
 if TOOL_OUTPUT_MAX_CHARS is not None and TOOL_OUTPUT_MAX_CHARS <= 0:
     raise ValueError('TOOL_OUTPUT_MAX_CHARS must be a positive integer or unset')
 
+# Run workspace tools in a sandbox instead of the server process.
+ENABLE_TOOL_SANDBOX = os.getenv('ENABLE_TOOL_SANDBOX', 'False').lower() == 'true'
+TOOL_SANDBOX_ENGINE = os.getenv('TOOL_SANDBOX_ENGINE', 'monty').lower()
+# An unknown engine must not fall back to exec and leave tools unsandboxed.
+if TOOL_SANDBOX_ENGINE not in ('monty',):
+    raise ValueError(f'Unknown TOOL_SANDBOX_ENGINE: {TOOL_SANDBOX_ENGINE}')
+
 ENABLE_CHANNELS = os.getenv('ENABLE_CHANNELS', 'False').lower() == 'true'
+
+ENABLE_TEAMS = os.getenv('ENABLE_TEAMS', 'False').lower() == 'true'
 
 ENABLE_ENCRYPTED_CHANNELS = os.getenv('ENABLE_ENCRYPTED_CHANNELS', 'False').lower() == 'true'
 
@@ -2976,6 +2992,8 @@ DEFAULT_CONFIG = {
     'skills.preview_max_chars': SKILL_PREVIEW_MAX_CHARS,
     'chats.view_max_chars': VIEW_CHAT_MAX_CHARS,
     'tools.output_max_chars': TOOL_OUTPUT_MAX_CHARS,
+    'tools.sandbox.enable': ENABLE_TOOL_SANDBOX,
+    'tools.sandbox.engine': TOOL_SANDBOX_ENGINE,
     'ollama.enable': ENABLE_OLLAMA_API,
     'ollama.base_urls': OLLAMA_BASE_URLS,
     'ollama.api_configs': OLLAMA_API_CONFIGS,
@@ -3282,6 +3300,7 @@ DEFAULT_CONFIG = {
     'folders.enable': ENABLE_FOLDERS,
     'folders.max_file_count': FOLDER_MAX_FILE_COUNT,
     'channels.enable': ENABLE_CHANNELS,
+    'teams.enable': ENABLE_TEAMS,
     'channels.encryption.enable': ENABLE_ENCRYPTED_CHANNELS,
     'apps.enable': ENABLE_APPS,
     'channels.model_response_mode': CHANNEL_MODEL_RESPONSE_MODE,
