@@ -132,7 +132,7 @@
 	import Skeleton from './Messages/Skeleton.svelte';
 	import Expand from '../icons/Expand.svelte';
 	import QueuedMessageItem from './MessageInput/QueuedMessageItem.svelte';
-	import TaskList from './Messages/ResponseMessage/TaskList.svelte';
+	import TodoList from './Messages/ResponseMessage/TodoList.svelte';
 	import StatusDetails from './StatusDetails.svelte';
 	import { getChatContext } from '$lib/components/chat/context';
 	import { machineIdOf } from '$lib/utils/machines';
@@ -204,7 +204,7 @@
 	);
 
 	export let history;
-	export let taskIds = null;
+	export let runIds = null;
 	export let askUser: AskUserPrompt = {
 		show: false,
 		questions: [],
@@ -216,7 +216,7 @@
 
 	$: isActive =
 		!askUser?.show &&
-		((taskIds && taskIds.length > 0) ||
+		((runIds && runIds.length > 0) ||
 			(history.currentId && history.messages[history.currentId]?.done != true) ||
 			generating);
 	const isActiveStore = writable(false);
@@ -325,7 +325,7 @@
 	export let onQueueEdit: (id: string) => void = () => {};
 	export let onQueueDelete: (id: string) => void = () => {};
 	export let onUpdate: (data?: { file?: any }) => void = () => {};
-	export let chatTasks = [];
+	export let chatTodos = [];
 
 	let inputContent = null;
 
@@ -1371,7 +1371,14 @@
 					return imageUrl;
 				};
 
-				const imageFile = isHeicImage(file) ? await convertHeicToJpeg(file) : file;
+				const imageFile = isHeicImage(file)
+					? await convertHeicToJpeg(file).catch(() => null)
+					: file;
+				if (!imageFile) {
+					toast.error($i18n.t('Failed to read file'));
+					return;
+				}
+
 				let reader = new FileReader();
 
 				reader.onload = async (event) => {
@@ -2175,9 +2182,9 @@
 						{/if}
 
 						<!-- Task list display -->
-						{#if isActive && chatTasks.length > 0}
+						{#if isActive && chatTodos.length > 0}
 							<div class="mx-1">
-								<TaskList tasks={chatTasks} />
+								<TodoList todos={chatTodos} />
 							</div>
 						{/if}
 
@@ -2222,7 +2229,7 @@
 									<StatusDetails
 										contextUsage={$statusContextUsage}
 										queuedCount={messageQueue.length}
-										taskCount={chatTasks.length}
+										todoCount={chatTodos.length}
 										{chatId}
 									/>
 								</div>

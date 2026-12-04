@@ -69,7 +69,7 @@ from open_webui.routers.retrieval import (
     SearchForm,
     process_web_search,
 )
-from open_webui.routers.tasks import (
+from open_webui.routers.system_model import (
     generate_chat_tags,
     generate_follow_ups,
     generate_image_prompt,
@@ -80,7 +80,7 @@ from open_webui.socket.main import (
     get_event_call,
     get_event_emitter,
 )
-from open_webui.tasks import append_response_stream, clear_response_stream, save_response_stream
+from open_webui.runs import append_response_stream, clear_response_stream, save_response_stream
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.access_control.files import get_owner_accessible_folder_files
 from open_webui.utils.access_control.folders import has_folder_access
@@ -160,7 +160,7 @@ from open_webui.utils.skills import (
     strip_skill_mentions,
 )
 from open_webui.utils.task import (
-    get_task_model_id,
+    get_system_model_id,
     parse_follow_ups,
     rag_template,
     tools_function_calling_generation_template,
@@ -1267,7 +1267,7 @@ async def chat_completion_tools_handler(
             content = response['choices'][0]['message']['content']
         return content
 
-    def get_tools_function_calling_payload(messages, task_model_id, content):
+    def get_tools_function_calling_payload(messages, system_model_id, content):
         user_message = get_last_user_message(messages)
 
         if user_message and messages and messages[-1]['role'] == 'user':
@@ -1282,7 +1282,7 @@ async def chat_completion_tools_handler(
         prompt = f'History:\n{chat_history}\nQuery: {user_message}' if chat_history else f'Query: {user_message}'
 
         return {
-            'model': task_model_id,
+            'model': system_model_id,
             'messages': [
                 {'role': 'system', 'content': content},
                 {'role': 'user', 'content': prompt},
@@ -1297,14 +1297,14 @@ async def chat_completion_tools_handler(
 
     # One batched SELECT instead of four sequential round trips.
     task_config = await Config.get_many(
-        'task.model.default',
-        'task.model.external',
-        'task.tools.prompt_template',
+        'system_model.default',
+        'system_model.external',
+        'system_model.tools.prompt_template',
     )
-    task_model_id = get_task_model_id(
+    system_model_id = get_system_model_id(
         body['model'],
-        task_config.get('task.model.default'),
-        task_config.get('task.model.external'),
+        task_config.get('system_model.default'),
+        task_config.get('system_model.external'),
         models,
     )
 
@@ -1314,14 +1314,14 @@ async def chat_completion_tools_handler(
     specs = [tool['spec'] for tool in tools.values()]
     tools_specs = JSONCodec.dumps(specs, ensure_ascii=False)
 
-    tools_prompt_template = task_config.get('task.tools.prompt_template')
+    tools_prompt_template = task_config.get('system_model.tools.prompt_template')
     if tools_prompt_template != '':
         template = tools_prompt_template
     else:
         template = DEFAULT_TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE
 
     tools_function_calling_prompt = tools_function_calling_generation_template(template, tools_specs)
-    payload = get_tools_function_calling_payload(body['messages'], task_model_id, tools_function_calling_prompt)
+    payload = get_tools_function_calling_payload(body['messages'], system_model_id, tools_function_calling_prompt)
 
     try:
         response = await generate_chat_completion(request, form_data=payload, user=user)
@@ -2519,10 +2519,10 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
     models = await add_tether_model(request, user, form_data.get('model'))
 
-    task_model_id = get_task_model_id(
+    system_model_id = get_system_model_id(
         form_data['model'],
-        await Config.get('task.model.default'),
-        await Config.get('task.model.external'),
+        await Config.get('system_model.default'),
+        await Config.get('system_model.external'),
         models,
     )
 
@@ -2628,8 +2628,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     extra_params['__features__'] = features
     if features:
         if 'voice' in features and features['voice']:
-            if await Config.get('task.voice.prompt.enable'):
-                template = await Config.get('task.voice.prompt_template')
+            if await Config.get('system_model.voice.prompt.enable'):
+                template = await Config.get('system_model.voice.prompt_template')
                 if not template:
                     template = DEFAULT_VOICE_MODE_PROMPT_TEMPLATE
 
@@ -3003,7 +3003,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     user,
                     {
                         **extra_params,
-                        '__model__': models[task_model_id],
+                        '__model__': models[system_model_id],
                         '__messages__': form_data['messages'],
                         '__files__': metadata.get('files') or [],
                     },
@@ -4564,7 +4564,7 @@ async def streaming_chat_response_handler(response, ctx):
             filter_context = FilterContext()
             tag_scan_positions = {}
             tag_boundary_positions = {}
-            response_stream_task_id = metadata.get('task_id') or metadata.get('message_id')
+            response_stream_run_id = metadata.get('run_id') or metadata.get('message_id')
 
             def tag_output_handler(content_type, tags, output):
                 """
@@ -4949,7 +4949,7 @@ async def streaming_chat_response_handler(response, ctx):
                 nonlocal stream_size, snapshot_size
                 stream_size = snapshot_size = await save_response_stream(
                     request.app.state.redis,
-                    response_stream_task_id,
+                    response_stream_run_id,
                     chat_id,
                     metadata.get('message_id'),
                     full_output(),
@@ -4967,7 +4967,7 @@ async def streaming_chat_response_handler(response, ctx):
                     return
                 line = dumps_bytes(delta) + b'\n'
                 if stream_size + len(line) <= snapshot_size * 2 and await append_response_stream(
-                    request.app.state.redis, response_stream_task_id, line, stream_size
+                    request.app.state.redis, response_stream_run_id, line, stream_size
                 ):
                     stream_size += len(line)
                 else:
@@ -6799,7 +6799,7 @@ async def streaming_chat_response_handler(response, ctx):
                         },
                     )
 
-                await clear_response_stream(request.app.state.redis, response_stream_task_id)
+                await clear_response_stream(request.app.state.redis, response_stream_run_id)
                 await publish_chat_finished_event(
                     request,
                     user,
@@ -6859,7 +6859,7 @@ async def streaming_chat_response_handler(response, ctx):
                         if item.get('status') == 'in_progress' or is_running_tool_call:
                             item['status'] = 'incomplete'
 
-                    await event_emitter({'type': 'chat:tasks:cancel', 'data': {'output': cancelled_output}})
+                    await event_emitter({'type': 'chat:runs:cancel', 'data': {'output': cancelled_output}})
                     if save_to_chat:
                         await Chats.upsert_message_to_chat_by_id_and_message_id(
                             metadata['chat_id'],
@@ -6870,7 +6870,7 @@ async def streaming_chat_response_handler(response, ctx):
                                 **({'usage': {**usage, 'incomplete': True}} if usage else {}),
                             },
                         )
-                    await clear_response_stream(request.app.state.redis, response_stream_task_id)
+                    await clear_response_stream(request.app.state.redis, response_stream_run_id)
 
                 try:
                     await asyncio.shield(save_cancelled_state())
@@ -6888,7 +6888,7 @@ async def streaming_chat_response_handler(response, ctx):
                         metadata['message_id'],
                         {'output': failed_output},
                     )
-                await clear_response_stream(request.app.state.redis, response_stream_task_id)
+                await clear_response_stream(request.app.state.redis, response_stream_run_id)
                 raise
 
             if response.background is not None:

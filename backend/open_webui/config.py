@@ -43,6 +43,8 @@ from open_webui.utils.json_codec import JSONCodec
 async def seed_registered_defaults():
     await Config.rename_prefix('rag.web', 'web')
     await Config.rename_prefix('terminal_server', 'machines')  # Terminals became Machines
+    await Config.rename_prefix('task.model', 'system_model')  # Task Model became System Model
+    await Config.rename_prefix('task', 'system_model')  # and its task.* settings moved with it
     await Config.repair_config_rows()
     await Config.seed_defaults(DEFAULT_CONFIG)
 
@@ -2194,6 +2196,9 @@ if THREAD_POOL_SIZE is not None and isinstance(THREAD_POOL_SIZE, str):
         log.warning(f'THREAD_POOL_SIZE is not a valid integer: {THREAD_POOL_SIZE}. Defaulting to None.')
         THREAD_POOL_SIZE = None
 
+MALLOC_RELEASE_THRESHOLD = int(os.getenv('MALLOC_RELEASE_THRESHOLD', str(1024 * 1024)))
+MALLOC_TRIM_INTERVAL = int(os.getenv('MALLOC_TRIM_INTERVAL', '30'))
+
 
 def validate_cors_origin(origin):
     parsed_url = urlparse(origin)
@@ -2259,17 +2264,18 @@ ADMIN_EMAIL = os.getenv('ADMIN_EMAIL', None)
 # Tasks
 
 
-TASK_MODEL = os.getenv('TASK_MODEL', '')
+# SYSTEM MODEL (formerly Task Model: stored rows are renamed on load; the TASK_MODEL* variables are fallbacks)
+SYSTEM_MODEL = os.getenv('SYSTEM_MODEL') or os.getenv('TASK_MODEL', '')
 
-TASK_MODEL_EXTERNAL = os.getenv('TASK_MODEL_EXTERNAL', '')
+SYSTEM_MODEL_EXTERNAL = os.getenv('SYSTEM_MODEL_EXTERNAL') or os.getenv('TASK_MODEL_EXTERNAL', '')
 
 try:
-    task_model_params = JSONCodec.loads(os.getenv('TASK_MODEL_PARAMS', '{}'))
+    system_model_params = JSONCodec.loads(os.getenv('SYSTEM_MODEL_PARAMS') or os.getenv('TASK_MODEL_PARAMS', '{}'))
 except Exception as e:
-    log.exception(f'Error loading TASK_MODEL_PARAMS: {e}')
-    task_model_params = {}
+    log.exception(f'Error loading SYSTEM_MODEL_PARAMS: {e}')
+    system_model_params = {}
 
-TASK_MODEL_PARAMS = task_model_params
+SYSTEM_MODEL_PARAMS = system_model_params
 
 CONTEXT_COMPACTION_MODEL = os.getenv('CONTEXT_COMPACTION_MODEL', '')
 
@@ -3330,9 +3336,9 @@ DEFAULT_CONFIG = {
     'ui.banners': WEBUI_BANNERS,
     'auth.admin.show': SHOW_ADMIN_DETAILS,
     'auth.admin.email': ADMIN_EMAIL,
-    'task.model.default': TASK_MODEL,
-    'task.model.external': TASK_MODEL_EXTERNAL,
-    'task.model.params': TASK_MODEL_PARAMS,
+    'system_model.default': SYSTEM_MODEL,
+    'system_model.external': SYSTEM_MODEL_EXTERNAL,
+    'system_model.params': SYSTEM_MODEL_PARAMS,
     'chat.context_compaction.model': CONTEXT_COMPACTION_MODEL,
     'chat.context_compaction.enable': ENABLE_CONTEXT_COMPACTION,
     'chat.context_compaction.token_threshold': CONTEXT_COMPACTION_TOKEN_THRESHOLD,
@@ -3363,22 +3369,22 @@ DEFAULT_CONFIG = {
     'chat.tool_search.list_tools': TOOL_SEARCH_LIST_TOOLS,
     'chat.programmatic_tool_calling.enable': ENABLE_PROGRAMMATIC_TOOL_CALLING,
     'chat.programmatic_tool_calling.timeout': PROGRAMMATIC_TOOL_CALLING_TIMEOUT,
-    'task.title.prompt_template': TITLE_GENERATION_PROMPT_TEMPLATE,
-    'task.tags.prompt_template': TAGS_GENERATION_PROMPT_TEMPLATE,
-    'task.image.prompt_template': IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE,
-    'task.follow_up.prompt_template': FOLLOW_UP_GENERATION_PROMPT_TEMPLATE,
-    'task.follow_up.enable': ENABLE_FOLLOW_UP_GENERATION,
-    'task.tags.enable': ENABLE_TAGS_GENERATION,
-    'task.title.enable': ENABLE_TITLE_GENERATION,
-    'task.query.search.enable': ENABLE_SEARCH_QUERY_GENERATION,
-    'task.query.retrieval.enable': ENABLE_RETRIEVAL_QUERY_GENERATION,
-    'task.query.prompt_template': QUERY_GENERATION_PROMPT_TEMPLATE,
-    'task.autocomplete.enable': ENABLE_AUTOCOMPLETE_GENERATION,
-    'task.autocomplete.input_max_length': AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH,
-    'task.autocomplete.prompt_template': AUTOCOMPLETE_GENERATION_PROMPT_TEMPLATE,
-    'task.voice.prompt_template': VOICE_MODE_PROMPT_TEMPLATE,
-    'task.voice.prompt.enable': ENABLE_VOICE_MODE_PROMPT,
-    'task.tools.prompt_template': TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE,
+    'system_model.title.prompt_template': TITLE_GENERATION_PROMPT_TEMPLATE,
+    'system_model.tags.prompt_template': TAGS_GENERATION_PROMPT_TEMPLATE,
+    'system_model.image.prompt_template': IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE,
+    'system_model.follow_up.prompt_template': FOLLOW_UP_GENERATION_PROMPT_TEMPLATE,
+    'system_model.follow_up.enable': ENABLE_FOLLOW_UP_GENERATION,
+    'system_model.tags.enable': ENABLE_TAGS_GENERATION,
+    'system_model.title.enable': ENABLE_TITLE_GENERATION,
+    'system_model.query.search.enable': ENABLE_SEARCH_QUERY_GENERATION,
+    'system_model.query.retrieval.enable': ENABLE_RETRIEVAL_QUERY_GENERATION,
+    'system_model.query.prompt_template': QUERY_GENERATION_PROMPT_TEMPLATE,
+    'system_model.autocomplete.enable': ENABLE_AUTOCOMPLETE_GENERATION,
+    'system_model.autocomplete.input_max_length': AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH,
+    'system_model.autocomplete.prompt_template': AUTOCOMPLETE_GENERATION_PROMPT_TEMPLATE,
+    'system_model.voice.prompt_template': VOICE_MODE_PROMPT_TEMPLATE,
+    'system_model.voice.prompt.enable': ENABLE_VOICE_MODE_PROMPT,
+    'system_model.tools.prompt_template': TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE,
     'auth.enable_api_keys': ENABLE_API_KEYS,
     'auth.api_key.endpoint_restrictions': ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS,
     'auth.api_key.allowed_endpoints': API_KEYS_ALLOWED_ENDPOINTS,

@@ -23,6 +23,7 @@ from open_webui.models.chat_messages import ChatMessages
 from open_webui.models.chats import Chats
 from open_webui.models.files import Files
 from open_webui.models.groups import Groups
+from open_webui.models.teams import Teams
 from open_webui.models.oauth_sessions import OAuthSessions
 from open_webui.models.users import (
     InterfaceSettings,
@@ -42,7 +43,7 @@ from open_webui.models.knowledge import Knowledges
 from open_webui.models.models import Models
 from open_webui.models.tools import Tools
 from open_webui.storage.provider import Storage
-from open_webui.tasks import stop_item_tasks
+from open_webui.runs import stop_item_runs
 from open_webui.utils.access_control import fill_missing_permissions, get_permissions, has_permission
 from open_webui.utils.auth import (
     create_api_key,
@@ -123,6 +124,7 @@ async def get_users(
     # Fetch groups for all users in a single query to avoid N+1
     user_ids = [user.id for user in users]
     user_groups = await Groups.get_groups_by_member_ids(user_ids, db=db)
+    user_teams = await Teams.get_team_ids_by_member_ids(user_ids, db=db)
 
     return {
         'users': [
@@ -130,6 +132,7 @@ async def get_users(
                 **{
                     **user.model_dump(),
                     'group_ids': [group.id for group in user_groups.get(user.id, [])],
+                    'team_ids': user_teams.get(user.id, []),
                 }
             )
             for user in users
@@ -1233,7 +1236,7 @@ async def delete_user_by_id(
         if result:
             # Delete first so stopped sub-agents have no chat to report back to.
             for chat_id in chat_ids:
-                await stop_item_tasks(request.app.state.redis, chat_id)
+                await stop_item_runs(request.app.state.redis, chat_id)
 
             await publish_event(
                 request,

@@ -21,7 +21,7 @@ from open_webui.models.automations import AutomationRun
 from open_webui.models.chat_messages import ChatMessage, ChatMessages
 from open_webui.models.folders import Folders
 from open_webui.models.tags import Tags, delete_resource_tags, get_tag_id, resource_tag_filter
-from open_webui.tasks import has_active_tasks
+from open_webui.runs import has_active_runs
 from open_webui.utils.misc import get_output_text, sanitize_data_for_db, sanitize_text_for_db
 from open_webui.utils.session_records import has_pending_tool_approval
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -210,7 +210,7 @@ class Chat(Base):  # database table mapping for chat entity
     variables = Column(JSON, nullable=True)
     folder_id = Column(Text, nullable=True)
 
-    tasks = Column(JSON, nullable=True)
+    todos = Column(JSON, nullable=True)
     summary = Column(Text, nullable=True)
     current_message_id = Column(Text, nullable=True)
 
@@ -262,7 +262,7 @@ class ChatModel(BaseModel):
     variables: dict = {}
     folder_id: str | None = None
 
-    tasks: list | None = None
+    todos: list | None = None
     summary: str | None = None
     current_message_id: str | None = None
 
@@ -345,7 +345,7 @@ class ChatResponse(BaseModel):
     variables: dict = {}
     folder_id: str | None = None
 
-    tasks: list | None = None
+    todos: list | None = None
     summary: str | None = None
     current_message_id: str | None = None
     context_usage: dict | None = None
@@ -358,7 +358,7 @@ class ChatResponse(BaseModel):
 
 class ChatAccessResponse(ChatResponse):
     write_access: bool
-    task_ids: list[str] | None = None
+    run_ids: list[str] | None = None
 
 
 class ChatTitleIdResponse(BaseModel):
@@ -1187,7 +1187,7 @@ class ChatTable:
             existing_meta = existing_meta if isinstance(existing_meta, dict) else {}
             incoming_meta = message.get('meta')
             if isinstance(incoming_meta, dict):
-                if set(incoming_meta) <= {'voice', 'task_id', 'response_started_at', 'response_ended_at'}:
+                if set(incoming_meta) <= {'voice', 'run_id', 'response_started_at', 'response_ended_at'}:
                     message = {**message, 'meta': {**existing_meta, **incoming_meta}}
                 else:
                     message = {
@@ -1195,7 +1195,7 @@ class ChatTable:
                         'meta': {
                             **{
                                 key: existing_meta[key]
-                                for key in ('voice', 'task_id', 'response_started_at', 'response_ended_at')
+                                for key in ('voice', 'run_id', 'response_started_at', 'response_ended_at')
                                 if key in existing_meta
                             },
                             **incoming_meta,
@@ -2034,14 +2034,14 @@ class ChatTable:
                 return True
         return False
 
-    async def filter_task_ids_by_user_id(self, chat, user_id: str, task_ids: list[str]) -> list[str]:
-        if not task_ids:
+    async def filter_run_ids_by_user_id(self, chat, user_id: str, run_ids: list[str]) -> list[str]:
+        if not run_ids:
             return []
         actors = {
-            (m.get('meta') or {}).get('task_id'): m.get('user_id') or chat.user_id
+            (m.get('meta') or {}).get('run_id'): m.get('user_id') or chat.user_id
             for m in (chat.chat.get('history', {}).get('messages') or {}).values()
         }
-        return [task_id for task_id in task_ids if actors.get(task_id, chat.user_id) == user_id]
+        return [run_id for run_id in run_ids if actors.get(run_id, chat.user_id) == user_id]
 
     async def is_chat_owner(self, id: str, user_id: str, db: AsyncSession | None = None) -> bool:
         """
@@ -2648,7 +2648,7 @@ class ChatTable:
                     conditions.append(Chat.id.in_(pending_ids))
                 else:
                     active_ids = {
-                        chat_id for chat_id in {row[0] for row in unfinished} if await has_active_tasks(redis, chat_id)
+                        chat_id for chat_id in {row[0] for row in unfinished} if await has_active_runs(redis, chat_id)
                     }
                     if activity == 'generating':
                         conditions.append(Chat.id.in_(active_ids - pending_ids))
@@ -3176,23 +3176,23 @@ class ChatTable:
             )
             return [row[0] for row in result.all()]
 
-    async def update_chat_tasks_by_id(self, id: str, tasks: list[dict]) -> ChatModel | None:
-        """Update the tasks list on a chat."""
+    async def update_chat_todos_by_id(self, id: str, todos: list[dict]) -> ChatModel | None:
+        """Update the to-do list on a chat."""
         try:
             async with get_async_db_context() as session:
                 chat = await session.get(Chat, id)
                 if chat is None:
                     return None
-                chat.tasks = tasks
+                chat.todos = todos
                 await session.commit()
                 return ChatModel.model_validate(chat)
         except Exception:
             return None
 
-    async def get_chat_tasks_by_id(self, id: str) -> list[dict]:
-        """Read the tasks list from a chat (lightweight column query)."""
+    async def get_chat_todos_by_id(self, id: str) -> list[dict]:
+        """Read the to-do list from a chat (lightweight column query)."""
         async with get_async_db_context() as session:
-            result = await session.execute(select(Chat.tasks).filter_by(id=id))
+            result = await session.execute(select(Chat.todos).filter_by(id=id))
             row = result.first()
             if row is None or row[0] is None:
                 return []

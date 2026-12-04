@@ -30,12 +30,14 @@
 	<SettingsAlt {className} {strokeWidth} />
 {:else if id === 'features'}
 	<Grid {className} {strokeWidth} />
-{:else if id === 'tasks'}
+{:else if id === 'system-model'}
 	<Sparkles {className} {strokeWidth} />
 {:else if id === 'users'}
 	<Users {className} {strokeWidth} />
 {:else if id === 'groups'}
 	<UserGroup {className} {strokeWidth} />
+{:else if id === 'teams'}
+	<Group {className} {strokeWidth} />
 {:else if id === 'functions'}
 	<CodeBracket {className} {strokeWidth} />
 {:else if id === 'authentication'}
