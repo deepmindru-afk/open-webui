@@ -15,7 +15,7 @@ from open_webui.models.chat_views import ChatViewState
 from open_webui.models.notifications import emit_changes
 from open_webui.env import ENABLE_ADMIN_CHAT_ACCESS
 from open_webui.models.comments import delete_resource_comments
-from open_webui.internal.db import Base, JSONField, get_async_db, get_async_db_context
+from open_webui.internal.db import Base, JSONField, get_async_db, get_async_db_context, strip_nul_from_json
 from open_webui.models.access_grants import AccessGrants
 from open_webui.models.automations import AutomationRun
 from open_webui.models.chat_messages import ChatMessage, ChatMessages
@@ -46,6 +46,7 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import case, exists
 from sqlalchemy.sql.expression import bindparam
@@ -209,6 +210,8 @@ class Chat(Base):  # database table mapping for chat entity
     meta = Column(JSON, server_default='{}')
     variables = Column(JSON, nullable=True)
     folder_id = Column(Text, nullable=True)
+    # The task this chat was started from, if any.
+    task_id = Column(Text, nullable=True)
 
     todos = Column(JSON, nullable=True)
     summary = Column(Text, nullable=True)
@@ -220,6 +223,7 @@ class Chat(Base):  # database table mapping for chat entity
     __table_args__ = (
         # Performance indexes for common queries
         Index('folder_id_idx', 'folder_id'),
+        Index('ix_chat_task_id', 'task_id'),
         Index('user_id_pinned_idx', 'user_id', 'pinned'),
         Index('user_id_archived_idx', 'user_id', 'archived'),
         Index('updated_at_user_id_idx', 'updated_at', 'user_id'),
@@ -261,6 +265,7 @@ class ChatModel(BaseModel):
     meta: dict = {}
     variables: dict = {}
     folder_id: str | None = None
+    task_id: str | None = None
 
     todos: list | None = None
     summary: str | None = None
@@ -312,6 +317,7 @@ class ChatForm(BaseModel):
     chat: dict
     variables: dict | None = None
     folder_id: str | None = None
+    task_id: str | None = None
 
 
 class ChatImportForm(ChatForm):
@@ -344,6 +350,7 @@ class ChatResponse(BaseModel):
     meta: dict = {}
     variables: dict = {}
     folder_id: str | None = None
+    task_id: str | None = None
 
     todos: list | None = None
     summary: str | None = None
@@ -731,6 +738,7 @@ class ChatTable:
                     ),
                     'chat': self._clean_null_bytes(form_data.chat),
                     'folder_id': form_data.folder_id,
+                    'task_id': form_data.task_id,
                     'meta': internal_meta or {},
                     'timer_at': timer_at,
                     'variables': form_data.variables or {},
@@ -2401,7 +2409,16 @@ class ChatTable:
 
             # Perform pagination at the SQL level
             stmt = stmt.offset(skip).limit(limit)
-            result = await session.execute(stmt)
+            try:
+                result = await session.execute(stmt)
+            except DBAPIError as e:
+                # PostgreSQL can't read \u0000 out of json; rows stored before writes stripped it get cleaned once.
+                if getattr(e.orig, 'sqlstate', None) != '22P05':
+                    raise
+                log.warning('Stripping \\u0000 from stored JSON so chat search can read it')
+                await session.rollback()
+                await strip_nul_from_json(session)
+                result = await session.execute(stmt)
             all_chats = result.mappings().all()
 
             log.debug('The number of chats: %s', len(all_chats))
@@ -3100,13 +3117,13 @@ class ChatTable:
         from open_webui.utils.access_control.files import has_access_to_file
 
         user = await Users.get_user_by_id(user_id, db=db)
+        file_owner_ids = await Files.get_owner_ids_by_file_ids(file_ids, db=db)
         accessible_file_ids = []
         for file_id in file_ids:
-            file = await Files.get_file_by_id(file_id, db=db)
-            if not file:
+            if file_id not in file_owner_ids:
                 continue
             if (
-                file.user_id == user_id
+                file_owner_ids[file_id] == user_id
                 or (user and user.role == 'admin')
                 or (user and await has_access_to_file(file_id, 'read', user, db=db))
             ):

@@ -270,6 +270,7 @@ RETRIEVAL_CONFIG_KEYS = {
     'DATALAB_MARKER_USE_LLM': 'rag.datalab_marker_use_llm',
     'DDGS_BACKEND': 'web.search.ddgs_backend',
     'DOCLING_API_KEY': 'rag.docling_api_key',
+    'DOCLING_API_TIMEOUT': 'rag.docling_api_timeout',
     'DOCLING_PARAMS': 'rag.docling_params',
     'DOCLING_SERVER_URL': 'rag.docling_server_url',
     'DOCUMENT_INTELLIGENCE_ENDPOINT': 'rag.document_intelligence_endpoint',
@@ -649,6 +650,7 @@ async def get_rag_config(request: Request, user=Depends(get_admin_user)):
         'TIKA_SERVER_VERSION': config['rag.tika_server_version'],
         'DOCLING_SERVER_URL': config['rag.docling_server_url'],
         'DOCLING_API_KEY': config['rag.docling_api_key'],
+        'DOCLING_API_TIMEOUT': config['rag.docling_api_timeout'],
         'DOCLING_PARAMS': config['rag.docling_params'],
         'DOCUMENT_INTELLIGENCE_ENDPOINT': config['rag.document_intelligence_endpoint'],
         'DOCUMENT_INTELLIGENCE_KEY': config['rag.document_intelligence_key'],
@@ -901,6 +903,7 @@ class ConfigForm(BaseModel):
     TIKA_SERVER_VERSION: str | None = None
     DOCLING_SERVER_URL: str | None = None
     DOCLING_API_KEY: str | None = None
+    DOCLING_API_TIMEOUT: int | None = None
     DOCLING_PARAMS: dict | None = None
     DOCUMENT_INTELLIGENCE_ENDPOINT: str | None = None
     DOCUMENT_INTELLIGENCE_KEY: str | None = None
@@ -1118,6 +1121,7 @@ async def update_rag_config(request: Request, form_data: ConfigForm, user=Depend
         'TIKA_SERVER_VERSION': config['rag.tika_server_version'],
         'DOCLING_SERVER_URL': config['rag.docling_server_url'],
         'DOCLING_API_KEY': config['rag.docling_api_key'],
+        'DOCLING_API_TIMEOUT': config['rag.docling_api_timeout'],
         'DOCLING_PARAMS': config['rag.docling_params'],
         'DOCUMENT_INTELLIGENCE_ENDPOINT': config['rag.document_intelligence_endpoint'],
         'DOCUMENT_INTELLIGENCE_KEY': config['rag.document_intelligence_key'],
@@ -1411,6 +1415,27 @@ def has_duplicate_content(collection_name: str, hash: str, file_id: str | None) 
     return False
 
 
+class LinearMarkdownHeaderTextSplitter(MarkdownHeaderTextSplitter):
+    # langchain grows chunks with string +=, quadratic on large documents.
+    def aggregate_lines_to_chunks(self, lines: list[dict]) -> list[Document]:
+        chunks = []
+        for line in lines:
+            if chunks and chunks[-1]['metadata'] == line['metadata']:
+                chunks[-1]['contents'].append(line['content'])
+            elif (
+                chunks
+                and len(chunks[-1]['metadata']) < len(line['metadata'])
+                and chunks[-1]['contents'][-1].split('\n')[-1][0] == '#'
+                and not self.strip_headers
+            ):
+                chunks[-1]['contents'].append(line['content'])
+                chunks[-1]['metadata'] = line['metadata']
+            else:
+                chunks.append({'contents': [line['content']], 'metadata': line['metadata']})
+
+        return [Document(page_content='  \n'.join(chunk['contents']), metadata=chunk['metadata']) for chunk in chunks]
+
+
 def _chunk_docs(
     request: Request,
     docs: list[Document],
@@ -1447,7 +1472,7 @@ def _chunk_docs(
         if config['rag.enable_markdown_header_text_splitter']:
             log.debug('Using markdown header text splitter')
             # Define headers to split on - covering most common markdown header levels
-            markdown_splitter = MarkdownHeaderTextSplitter(
+            markdown_splitter = LinearMarkdownHeaderTextSplitter(
                 headers_to_split_on=[
                     ('#', 'Header 1'),
                     ('##', 'Header 2'),

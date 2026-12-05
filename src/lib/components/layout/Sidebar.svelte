@@ -125,6 +125,7 @@
 	import ClockIcon from './Sidebar/icons/Clock.svelte';
 	import CodeIcon from './Sidebar/icons/Code.svelte';
 	import EditPencilIcon from './Sidebar/icons/EditPencil.svelte';
+	import TaskListIcon from '$lib/components/icons/TaskList.svelte';
 	import NotesIcon from './Sidebar/icons/Notes.svelte';
 	import SearchIcon from './Sidebar/icons/Search.svelte';
 	import Sidebar from '../icons/Sidebar.svelte';
@@ -140,6 +141,7 @@
 	import XMarkIcon from '../icons/XMark.svelte';
 	import ConfirmDialog from '../common/ConfirmDialog.svelte';
 	import MoreHorizontalIcon from './Sidebar/icons/MoreHorizontal.svelte';
+	import EyeSlashIcon from '../icons/EyeSlash.svelte';
 	import PlusIcon from './Sidebar/icons/Plus.svelte';
 	import MobileSwipePanel from '../common/MobileSwipePanel.svelte';
 
@@ -446,7 +448,12 @@
 		folderRegistry[folder.id]?.setFolderItems?.(false, false);
 	};
 
-	$: pinnedItems = $settings?.pinnedMenuItems ?? DEFAULT_PINNED_ITEMS;
+	// New Chat and Search are always shown; a saved order without them puts them first.
+	$: savedPinnedItems = $settings?.pinnedMenuItems ?? DEFAULT_PINNED_ITEMS;
+	$: pinnedItems = [
+		...['newChat', 'search'].filter((id) => !savedPinnedItems.includes(id)),
+		...savedPinnedItems
+	];
 
 	$: isMenuItemVisible = (id) => {
 		switch (id) {
@@ -474,6 +481,8 @@
 					$config?.features?.enable_calendar &&
 					($user?.role === 'admin' || $user?.permissions?.features?.calendar)
 				);
+			case 'tasks':
+				return canUseTasks;
 			case 'playground':
 				return $user?.role === 'admin';
 			default:
@@ -487,6 +496,7 @@
 			workspace: { label: $i18n.t('Workspace'), href: '/workspace', iconType: 'workspace' },
 			automations: { label: $i18n.t('Automations'), href: '/automations', iconType: 'automations' },
 			calendar: { label: $i18n.t('Calendar'), href: '/calendar', iconType: 'calendar' },
+			tasks: { label: $i18n.t('Tasks'), href: '/tasks', iconType: 'tasks' },
 			playground: { label: $i18n.t('Playground'), href: '/playground', iconType: 'playground' }
 		};
 		return items[id];
@@ -518,7 +528,28 @@
 		($settings?.sidebarSectionOrder ?? []).filter((id) => SIDEBAR_SECTIONS.includes(id))
 	);
 
-	$: visibleSections = sectionOrder.filter((id) => {
+	let sectionLabels: Record<string, string>;
+	$: sectionLabels = {
+		teams: $i18n.t('Teams'),
+		models: $i18n.t('Models'),
+		notes: $i18n.t('Notes'),
+		channels: $i18n.t('Channels'),
+		folders: $i18n.t('Folders'),
+		chats: $i18n.t('Chats')
+	};
+
+	$: hiddenSections = $settings?.sidebarSectionHidden ?? [];
+	$: visibleSections = availableSections.filter((id) => !hiddenSections.includes(id));
+
+	const toggleSection = async (id: string) => {
+		const next = hiddenSections.includes(id)
+			? hiddenSections.filter((hidden) => hidden !== id)
+			: [...hiddenSections, id];
+		settings.set({ ...$settings, sidebarSectionHidden: next });
+		await updateUserSettings(localStorage.token, { ui: { sidebarSectionHidden: next } });
+	};
+
+	$: availableSections = sectionOrder.filter((id) => {
 		switch (id) {
 			case 'models':
 				return $visiblePinnedModels.length > 0;
@@ -731,6 +762,11 @@
 	};
 
 	$: canUseTeams = $config?.features?.enable_teams ?? false;
+	// Tasks live in folders, so they need folders too.
+	$: canUseTasks =
+		($config?.features?.enable_tasks ?? false) &&
+		($config?.features?.enable_folders ?? true) &&
+		($user?.role === 'admin' || ($user?.permissions?.features?.folders ?? true));
 	$: canCreateTeams =
 		canUseTeams && ($user?.role === 'admin' || ($user?.permissions?.features?.teams ?? false));
 	$: if (canUseTeams) initTeams();
@@ -1298,6 +1334,73 @@
 	const isWindows = /Windows/i.test(navigator.userAgent);
 </script>
 
+<!-- Which sections show; in every section's ⋯ menu and the user menu, the way back once all are hidden. -->
+{#snippet sectionChecklist()}
+	<DropdownSub
+		contentClass="select-none z-50 max-h-80 overflow-y-auto"
+		maxWidth={320}
+		sideOffset={6}
+	>
+		<button
+			slot="trigger"
+			type="button"
+			class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] outline-hidden"
+		>
+			<Sidebar className="size-3.5" />
+			<span class="min-w-0 flex-1 truncate text-left">{$i18n.t('Sidebar')}</span>
+			<ChevronRight className="size-3.5 shrink-0 text-base-400 rtl:rotate-180" />
+		</button>
+		{#each availableSections as section (section)}
+			{@const shown = !hiddenSections.includes(section)}
+			<button
+				type="button"
+				role="menuitemcheckbox"
+				aria-checked={shown}
+				on:click={() => toggleSection(section)}
+			>
+				<span class="flex-1 text-left">{sectionLabels[section]}</span>
+				{#if shown}<CheckIcon className="size-3! shrink-0" />{/if}
+			</button>
+		{/each}
+	</DropdownSub>
+{/snippet}
+
+<!-- Every section heading's ⋯ menu ends with these. -->
+{#snippet sectionVisibilityItems(id: string, close = () => {})}
+	<button
+		class="flex h-[1.6875rem] w-full items-center gap-2 rounded-xl px-2 text-[0.8125rem] select-none cursor-pointer hover:bg-base-100 dark:hover:bg-base-900"
+		on:click={() => {
+			close();
+			toggleSection(id);
+		}}
+	>
+		<EyeSlashIcon className="size-3.5" />
+		<div class="flex items-center">{$i18n.t('Hide from sidebar')}</div>
+	</button>
+	{@render sectionChecklist()}
+{/snippet}
+
+<!-- A ⋯ menu for headings that have no other menu items. -->
+{#snippet sectionMoreMenu(id: string)}
+	<Dropdown align="start">
+		<Tooltip content={$i18n.t('More')}>
+			<button
+				type="button"
+				class="flex items-center justify-center w-7 h-7 rounded-lg text-base-300 hover:text-base-500 dark:text-base-600 dark:hover:text-base-400 transition-colors duration-100"
+				aria-label={$i18n.t('More')}
+			>
+				<MoreHorizontalIcon className="size-3.5" strokeWidth="2" />
+			</button>
+		</Tooltip>
+
+		<div slot="content">
+			<DropdownMenu className="min-w-[10.625rem]">
+				{@render sectionVisibilityItems(id)}
+			</DropdownMenu>
+		</div>
+	</Dropdown>
+{/snippet}
+
 <ConfirmDialog
 	bind:show={showDeleteSelectedConfirm}
 	title={$i18n.t('Delete {{count}} chats?', { count: deleteSelectedIds.length })}
@@ -1476,54 +1579,54 @@
 				</div>
 
 				<div class="-gap-0.5">
-					<div class="">
-						<Tooltip content={$i18n.t('New Chat')} placement="right">
-							<a
-								class=" cursor-pointer flex h-7.5 w-8 items-center justify-center transition group"
-								href="/"
-								draggable="false"
-								on:click={async (e) => {
-									e.stopImmediatePropagation();
-									e.preventDefault();
-
-									newChatHandler();
-								}}
-								aria-label={$i18n.t('New Chat')}
-							>
-								<div
-									class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
-								>
-									<EditPencilIcon className="size-3.75" strokeWidth="1.5" />
-								</div>
-							</a>
-						</Tooltip>
-					</div>
-
-					<div>
-						<Tooltip content={$i18n.t('Search')} placement="right">
-							<button
-								class=" cursor-pointer flex h-7.5 w-8 items-center justify-center transition group"
-								on:click={(e) => {
-									e.stopImmediatePropagation();
-									e.preventDefault();
-
-									showSearch.set(true);
-								}}
-								draggable="false"
-								aria-label={$i18n.t('Search')}
-							>
-								<div
-									class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
-								>
-									<SearchIcon className="size-3.75" strokeWidth="1.5" />
-								</div>
-							</button>
-						</Tooltip>
-					</div>
-
 					{#each pinnedItems as itemId (itemId)}
 						{@const meta = getMenuItemMeta(itemId)}
-						{#if meta && isMenuItemVisible(itemId)}
+						{#if itemId === 'newChat'}
+							<div class="">
+								<Tooltip content={$i18n.t('New Chat')} placement="right">
+									<a
+										class=" cursor-pointer flex h-7.5 w-8 items-center justify-center transition group"
+										href="/"
+										draggable="false"
+										on:click={async (e) => {
+											e.stopImmediatePropagation();
+											e.preventDefault();
+
+											newChatHandler();
+										}}
+										aria-label={$i18n.t('New Chat')}
+									>
+										<div
+											class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
+										>
+											<EditPencilIcon className="size-3.75" strokeWidth="1.5" />
+										</div>
+									</a>
+								</Tooltip>
+							</div>
+						{:else if itemId === 'search'}
+							<div>
+								<Tooltip content={$i18n.t('Search')} placement="right">
+									<button
+										class=" cursor-pointer flex h-7.5 w-8 items-center justify-center transition group"
+										on:click={(e) => {
+											e.stopImmediatePropagation();
+											e.preventDefault();
+
+											showSearch.set(true);
+										}}
+										draggable="false"
+										aria-label={$i18n.t('Search')}
+									>
+										<div
+											class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
+										>
+											<SearchIcon className="size-3.75" strokeWidth="1.5" />
+										</div>
+									</button>
+								</Tooltip>
+							</div>
+						{:else if meta && isMenuItemVisible(itemId)}
 							<div class="">
 								<Tooltip content={$i18n.t(meta.label)} placement="right">
 									<a
@@ -1549,6 +1652,8 @@
 												<ClockIcon className="size-3.75" strokeWidth="1.5" />
 											{:else if itemId === 'calendar'}
 												<CalendarIcon className="size-3.75" strokeWidth="1.5" />
+											{:else if itemId === 'tasks'}
+												<TaskListIcon className="size-3.75" />
 											{:else if itemId === 'playground'}
 												<CodeIcon className="size-3.75" strokeWidth="1.5" />
 											{/if}
@@ -1565,7 +1670,11 @@
 				<div>
 					<div class=" flex justify-center items-center">
 						{#if $user !== undefined && $user !== null}
-							<UserMenu role={$user?.role} profile={$config?.features?.enable_user_status ?? true}>
+							<UserMenu
+								role={$user?.role}
+								profile={$config?.features?.enable_user_status ?? true}
+							>
+								<svelte:fragment slot="sidebar">{@render sectionChecklist()}</svelte:fragment>
 								<button
 									type="button"
 									class=" cursor-pointer flex size-8.5 items-center justify-center transition group"
@@ -1722,52 +1831,62 @@
 					}}
 				>
 					<div class="pb-1">
-						<div class="px-1 flex justify-center text-base-700 dark:text-base-300">
-							<a
-								id="sidebar-new-chat-button"
-								class="group grow flex items-center space-x-2 rounded-xl h-7.5 px-2 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
-								href="/"
-								draggable="false"
-								on:click={newChatHandler}
-								aria-label={$i18n.t('New Chat')}
-							>
-								<div class="self-center flex size-4 shrink-0 items-center justify-center">
-									<EditPencilIcon className="size-3.75" strokeWidth="1.5" />
-								</div>
-
-								<div class="flex flex-1 self-center translate-y-[0.5px]">
-									<div class=" self-center text-[0.8125rem] leading-5">{$i18n.t('New Chat')}</div>
-								</div>
-
-								<HotkeyHint name="newChat" className=" hover-reveal " />
-							</a>
-						</div>
-
-						<div class="px-1 flex justify-center text-base-700 dark:text-base-300">
-							<button
-								id="sidebar-search-button"
-								class="group grow flex items-center space-x-2 rounded-xl h-7.5 px-2 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
-								on:click={() => {
-									showSearch.set(true);
-								}}
-								draggable="false"
-								aria-label={$i18n.t('Search')}
-							>
-								<div class="self-center flex size-4 shrink-0 items-center justify-center">
-									<SearchIcon strokeWidth="1.5" className="size-3.75" />
-								</div>
-
-								<div class="flex flex-1 self-center translate-y-[0.5px]">
-									<div class=" self-center text-[0.8125rem] leading-5">{$i18n.t('Search')}</div>
-								</div>
-								<HotkeyHint name="search" className=" hover-reveal " />
-							</button>
-						</div>
-
 						<div id="pinned-menu-items-list">
 							{#each pinnedItems as itemId (itemId)}
 								{@const meta = getMenuItemMeta(itemId)}
-								{#if meta && isMenuItemVisible(itemId)}
+								{#if itemId === 'newChat'}
+									<div
+										class="px-1 flex justify-center text-base-700 dark:text-base-300"
+										data-id={itemId}
+									>
+										<a
+											id="sidebar-new-chat-button"
+											class="group grow flex items-center space-x-2 rounded-xl h-7.5 px-2 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
+											href="/"
+											draggable="false"
+											on:click={newChatHandler}
+											aria-label={$i18n.t('New Chat')}
+										>
+											<div class="self-center flex size-4 shrink-0 items-center justify-center">
+												<EditPencilIcon className="size-3.75" strokeWidth="1.5" />
+											</div>
+
+											<div class="flex flex-1 self-center translate-y-[0.5px]">
+												<div class=" self-center text-[0.8125rem] leading-5">
+													{$i18n.t('New Chat')}
+												</div>
+											</div>
+
+											<HotkeyHint name="newChat" className=" hover-reveal " />
+										</a>
+									</div>
+								{:else if itemId === 'search'}
+									<div
+										class="px-1 flex justify-center text-base-700 dark:text-base-300"
+										data-id={itemId}
+									>
+										<button
+											id="sidebar-search-button"
+											class="group grow flex items-center space-x-2 rounded-xl h-7.5 px-2 hover:bg-base-100 dark:hover:bg-base-900 transition outline-none"
+											on:click={() => {
+												showSearch.set(true);
+											}}
+											draggable="false"
+											aria-label={$i18n.t('Search')}
+										>
+											<div class="self-center flex size-4 shrink-0 items-center justify-center">
+												<SearchIcon strokeWidth="1.5" className="size-3.75" />
+											</div>
+
+											<div class="flex flex-1 self-center translate-y-[0.5px]">
+												<div class=" self-center text-[0.8125rem] leading-5">
+													{$i18n.t('Search')}
+												</div>
+											</div>
+											<HotkeyHint name="search" className=" hover-reveal " />
+										</button>
+									</div>
+								{:else if meta && isMenuItemVisible(itemId)}
 									<div
 										class="px-1 flex justify-center text-base-700 dark:text-base-300"
 										data-id={itemId}
@@ -1789,6 +1908,8 @@
 													<ClockIcon className="size-3.75" strokeWidth="1.5" />
 												{:else if itemId === 'calendar'}
 													<CalendarIcon className="size-3.75" strokeWidth="1.5" />
+												{:else if itemId === 'tasks'}
+													<TaskListIcon className="size-3.75" />
 												{:else if itemId === 'playground'}
 													<CodeIcon className="size-3.75" strokeWidth="1.5" />
 												{/if}
@@ -1816,6 +1937,9 @@
 										name={$i18n.t('Models')}
 										dragAndDrop={false}
 									>
+										<svelte:fragment slot="action">
+											{@render sectionMoreMenu('models')}
+										</svelte:fragment>
 										<PinnedModelList bind:selectedChatId {shiftKey} />
 									</SidebarSection>
 								{:else if sectionId === 'notes'}
@@ -1833,6 +1957,9 @@
 										}}
 										onAddLabel={$i18n.t('New Note')}
 									>
+										<svelte:fragment slot="action">
+											{@render sectionMoreMenu('notes')}
+										</svelte:fragment>
 										<PinnedNoteList bind:selectedChatId />
 									</SidebarSection>
 								{:else if sectionId === 'channels'}
@@ -1853,6 +1980,9 @@
 											: null}
 										onAddLabel={$i18n.t('Create Channel')}
 									>
+										<svelte:fragment slot="action">
+											{@render sectionMoreMenu('channels')}
+										</svelte:fragment>
 										{#each channelGroups as group, groupIdx}
 											{#if groupIdx > 0}
 												<hr class=" border-base-100/40 dark:border-base-800/10 my-1.5 w-full" />
@@ -1882,6 +2012,7 @@
 									>
 										<!-- One +: search the teams to join, or create one. -->
 										<svelte:fragment slot="action">
+											{@render sectionMoreMenu('teams')}
 											{#if canCreateTeams || browsableTeams.length > 0}
 												<AddTeamMenu
 													teams={browsableTeams}
@@ -2031,6 +2162,11 @@
 															<PlusIcon className="size-3.5" />
 															<div class="flex items-center">{$i18n.t('New section')}</div>
 														</button>
+														<hr class="border-base-50/30 dark:border-base-800/30" />
+														{@render sectionVisibilityItems(
+															'folders',
+															() => (showFoldersMenu = false)
+														)}
 													</DropdownMenu>
 												</div>
 											</Dropdown>
@@ -2248,6 +2384,8 @@
 															<CheckIcon className="size-3.5" />
 															<div class="flex items-center">{$i18n.t('Mark all as read')}</div>
 														</button>
+														<hr class="border-base-50/30 dark:border-base-800/30" />
+														{@render sectionVisibilityItems('chats', () => (showChatsMenu = false))}
 													</DropdownMenu>
 												</div>
 											</Dropdown>
@@ -2524,7 +2662,9 @@
 								role={$user?.role}
 								profile={$config?.features?.enable_user_status ?? true}
 								className="w-[calc(var(--sidebar-width)-1rem)]"
+								style={$mobile ? `--sidebar-width: ${mobileWidth}px;` : ''}
 							>
+								<svelte:fragment slot="sidebar">{@render sectionChecklist()}</svelte:fragment>
 								<button
 									type="button"
 									class=" flex items-center rounded-xl py-1.5 px-1.5 w-full hover:bg-base-100 dark:hover:bg-base-900 transition"

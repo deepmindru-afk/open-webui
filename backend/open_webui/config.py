@@ -918,6 +918,8 @@ DOCLING_SERVER_URL = os.getenv('DOCLING_SERVER_URL', 'http://docling:5001')
 
 DOCLING_API_KEY = os.getenv('DOCLING_API_KEY', '')
 
+DOCLING_API_TIMEOUT = os.getenv('DOCLING_API_TIMEOUT', '300')
+
 docling_params = os.getenv('DOCLING_PARAMS', '')
 try:
     docling_params = JSONCodec.loads(docling_params)
@@ -2110,6 +2112,8 @@ ENABLE_CHANNELS = os.getenv('ENABLE_CHANNELS', 'False').lower() == 'true'
 
 ENABLE_TEAMS = os.getenv('ENABLE_TEAMS', 'False').lower() == 'true'
 
+ENABLE_TASKS = os.getenv('ENABLE_TASKS', 'False').lower() == 'true'
+
 ENABLE_ENCRYPTED_CHANNELS = os.getenv('ENABLE_ENCRYPTED_CHANNELS', 'False').lower() == 'true'
 
 ENABLE_APPS = os.getenv('ENABLE_APPS', 'False').lower() == 'true'
@@ -3064,6 +3068,7 @@ DEFAULT_CONFIG = {
     'rag.tika_server_version': TIKA_SERVER_VERSION,
     'rag.docling_server_url': DOCLING_SERVER_URL,
     'rag.docling_api_key': DOCLING_API_KEY,
+    'rag.docling_api_timeout': DOCLING_API_TIMEOUT,
     'rag.docling_params': DOCLING_PARAMS,
     'rag.document_intelligence_endpoint': DOCUMENT_INTELLIGENCE_ENDPOINT,
     'rag.document_intelligence_key': DOCUMENT_INTELLIGENCE_KEY,
@@ -3307,6 +3312,7 @@ DEFAULT_CONFIG = {
     'folders.max_file_count': FOLDER_MAX_FILE_COUNT,
     'channels.enable': ENABLE_CHANNELS,
     'teams.enable': ENABLE_TEAMS,
+    'tasks.enable': ENABLE_TASKS,
     'channels.encryption.enable': ENABLE_ENCRYPTED_CHANNELS,
     'apps.enable': ENABLE_APPS,
     'channels.model_response_mode': CHANNEL_MODEL_RESPONSE_MODE,

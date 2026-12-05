@@ -318,6 +318,8 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
                     [{**message, 'contextSummary': None, 'context_summary': None}]
                 )
                 message = {**message, 'output': trimmed_message['output']}
+            # A reply compacted on demand still carries the usage of the history its summary replaced.
+            message = {key: item for key, item in message.items() if key != 'usage'}
             return [message, *messages[idx + 1 :]], value
 
         marker = next(
@@ -349,6 +351,12 @@ def _apply_latest_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], 
             else:
                 while start and output[start - 1].get('type') != 'function_call_output':
                     start -= 1
+                # No model call answered after the compaction, so this usage predates it.
+                if message['output'][-1] is marker:
+                    messages = [
+                        {key: value for key, value in earlier_message.items() if key != 'usage'}
+                        for earlier_message in messages[: idx + 1]
+                    ] + messages[idx + 1 :]
                 return [
                     *messages[max(0, cut_idx - 1) : cut_idx],
                     {

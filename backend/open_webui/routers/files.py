@@ -50,6 +50,7 @@ from open_webui.retrieval.vector.async_client import ASYNC_VECTOR_DB_CLIENT
 from open_webui.routers.audio import transcribe
 from open_webui.routers.knowledge import check_knowledge_upload_limits
 from open_webui.routers.retrieval import ProcessFileForm, index_file, process_file
+from open_webui.socket.main import emit_to_users
 from open_webui.storage.provider import Storage
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.misc import strict_match_mime_type
@@ -271,17 +272,20 @@ async def process_uploaded_file(
 
             # Completion includes the durable knowledge link, when requested.
             await Files.update_file_data_by_id(file_item.id, {'status': 'completed', 'error': None}, db=db_session)
+            await emit_to_users('file:status', {'file_id': file_item.id, 'status': 'completed'}, [user.id])
 
         except Exception as e:
             log.error(f'Error processing file: {file_item.id}')
+            error = str(e.detail) if hasattr(e, 'detail') else str(e)
             await Files.update_file_data_by_id(
                 file_item.id,
                 {
                     'status': 'failed',
-                    'error': str(e.detail) if hasattr(e, 'detail') else str(e),
+                    'error': error,
                 },
                 db=db_session,
             )
+            await emit_to_users('file:status', {'file_id': file_item.id, 'status': 'failed', 'error': error}, [user.id])
 
     try:
         if db:
@@ -534,26 +538,14 @@ async def list_files(
     skip = (page - 1) * PAGE_SIZE
     user_id = None if (user.role == 'admin' and BYPASS_ADMIN_ACCESS_CONTROL) else user.id
 
-    result = await Files.get_file_list(user_id=user_id, skip=skip, limit=PAGE_SIZE, db=db)
-
-    if not content:
-        for file in result.items:
-            if file.data and 'content' in file.data:
-                del file.data['content']
-
-    return result
+    return await Files.get_file_list(user_id=user_id, skip=skip, limit=PAGE_SIZE, content=content, db=db)
 
 
 # Search Files
 
 
 async def _search_files(filename: str, content: bool, skip: int, limit: int, user_id: str | None, db: AsyncSession):
-    files = await Files.search_files(user_id=user_id, filename=filename, skip=skip, limit=limit, db=db)
-    if not content:
-        for file in files:
-            if file.data and 'content' in file.data:
-                del file.data['content']
-    return files
+    return await Files.search_files(user_id=user_id, filename=filename, skip=skip, limit=limit, content=content, db=db)
 
 
 @router.get('/search', response_model=list[FileModelResponse])
@@ -686,15 +678,14 @@ async def get_file_process_status(
 
             async def event_stream(file_id):
                 for _ in range(MAX_FILE_PROCESSING_DURATION):
-                    file_item = await Files.get_file_by_id(file_id)
-                    if file_item:
-                        data = file_item.model_dump().get('data', {})
-                        status = data.get('status')
+                    file_status = await Files.get_file_status_by_id(file_id)
+                    if file_status:
+                        status = file_status['status']
 
                         if status:
                             event = {'status': status}
                             if status == 'failed':
-                                event['error'] = data.get('error')
+                                event['error'] = file_status['error']
 
                             yield f'data: {JSONCodec.dumps(event)}\n\n'
                             if status in ('completed', 'failed'):
@@ -713,7 +704,7 @@ async def get_file_process_status(
                 media_type='text/event-stream',
             )
         else:
-            return {'status': file.data.get('status', 'pending')}
+            return {'status': file.data.get('status', 'pending'), 'error': file.data.get('error')}
     else:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

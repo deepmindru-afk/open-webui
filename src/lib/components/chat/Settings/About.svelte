@@ -10,6 +10,7 @@
 	import UserSettingRow from './UserSettingRow.svelte';
 	import UserSettingSection from './UserSettingSection.svelte';
 	import NightSky from './About/NightSky.svelte';
+	import SponsorNotice from '$lib/components/admin/Users/SponsorNotice.svelte';
 
 	const i18n: any = getContext('i18n');
 
@@ -203,6 +204,12 @@
 						>
 					{/each}
 				</div>
+				<a
+					class="mt-2 block w-fit text-[10px] hover:text-base-500"
+					href="https://github.com/open-webui/open-webui"
+					target="_blank"
+					>{$i18n.t('Full license texts ship with Open WebUI and alongside each package.')}</a
+				>
 			</details>
 
 			<div class="text-xs text-base-400 dark:text-base-600">
@@ -235,6 +242,8 @@
 				on:click={(e) => e.detail === 5 && launch()}
 			/>
 		</UserSettingSection>
+
+		<SponsorNotice />
 	</div>
 
 	{#if night}
