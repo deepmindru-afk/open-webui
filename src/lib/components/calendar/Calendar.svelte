@@ -19,6 +19,7 @@
 	import CalendarMiniMonth from '$lib/components/calendar/CalendarMiniMonth.svelte';
 	import CalendarEventModal from '$lib/components/calendar/CalendarEventModal.svelte';
 	import CreateCalendarModal from '$lib/components/calendar/CreateCalendarModal.svelte';
+	import ConnectCalDAVModal from '$lib/components/calendar/ConnectCalDAVModal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import SidebarIcon from '$lib/components/icons/Sidebar.svelte';
@@ -30,6 +31,7 @@
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 	import ChevronRight from '$lib/components/icons/ChevronRight.svelte';
 	import Plus from '$lib/components/icons/Plus.svelte';
+	import Link from '$lib/components/icons/Link.svelte';
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 
@@ -47,7 +49,9 @@
 	let editEvent: CalendarEventModel | null = null;
 	let defaultStartAt: number | null = null;
 	let showCreateCalendarModal = false;
+	let showConnectCalDAVModal = false;
 	let editCalendar: CalendarModel | null = null;
+	let subscribeCalendar = false;
 	let showMiniMonth = false;
 
 	const menuLabel = 'px-2 pt-1.5 pb-0.5 text-xs text-base-400 dark:text-base-500';
@@ -201,13 +205,15 @@
 		refresh();
 	}
 
-	function handleCreateCalendar() {
+	function handleCreateCalendar(subscribe = false) {
 		editCalendar = null;
+		subscribeCalendar = subscribe;
 		showCreateCalendarModal = true;
 	}
 
 	function handleEditCalendar(cal: CalendarModel) {
 		editCalendar = cal;
+		subscribeCalendar = false;
 		showCreateCalendarModal = true;
 	}
 
@@ -239,9 +245,11 @@
 	}
 
 	$: hiddenCalendars = calendars.some((c) => !visibleCalendarIds.has(c.id));
-	$: editableCalendars = calendars.filter((c) => !c.is_system);
+	// Only the owner renames, recolors or shares a calendar; one shared with the user is listed with its owner.
+	$: ownCalendars = calendars.filter((c) => c.user_id === $user?.id);
+	$: editableCalendars = ownCalendars.filter((c) => !c.is_system);
 
-	$: defaultCalendarId = calendars.find((c) => c.is_default)?.id || calendars[0]?.id || '';
+	$: defaultCalendarId = ownCalendars.find((c) => c.is_default)?.id || ownCalendars[0]?.id || '';
 
 	$: headerText =
 		view === 'day'
@@ -317,9 +325,12 @@
 <CreateCalendarModal
 	bind:show={showCreateCalendarModal}
 	calendar={editCalendar}
+	subscribe={subscribeCalendar}
 	on:created={handleCalendarCreated}
 	on:delete={(e) => handleDeleteCalendar(e.detail)}
 />
+
+<ConnectCalDAVModal bind:show={showConnectCalDAVModal} on:created={handleCalendarCreated} />
 
 <div
 	class="flex flex-col w-full h-full max-h-full transition-width duration-200 ease-in-out {$showSidebar &&
@@ -472,6 +483,19 @@
 									style="background-color: {cal.color || '#3b82f6'};"
 								></span>
 								<span class="min-w-0 flex-1 truncate text-left">{cal.name}</span>
+								{#if cal.user_id !== $user?.id && cal.user}
+									<span class="max-w-[40%] shrink-0 truncate text-base-400">{cal.user.name}</span>
+								{/if}
+								{#if cal.data?.source}
+									<span
+										class="shrink-0 text-base-400"
+										title={cal.data.source.type === 'caldav'
+											? $i18n.t('CalDAV calendar')
+											: $i18n.t('Subscribed calendar')}
+									>
+										<Link className="size-3" />
+									</span>
+								{/if}
 								{#if visibleCalendarIds.has(cal.id)}<Check className="size-3! shrink-0" />{/if}
 							</button>
 						{/each}
@@ -501,10 +525,22 @@
 								{/each}
 							</DropdownSub>
 						{/if}
-						<button type="button" on:click={handleCreateCalendar}>
+						<button type="button" on:click={() => handleCreateCalendar()}>
 							<Plus className="size-3.5" strokeWidth="2" />
 							<span class="flex-1 text-left">{$i18n.t('New calendar')}</span>
 						</button>
+						{#if $config?.features?.enable_calendar_subscriptions}
+							<button type="button" on:click={() => handleCreateCalendar(true)}>
+								<Link className="size-3.5" />
+								<span class="flex-1 text-left">{$i18n.t('Subscribe to calendar…')}</span>
+							</button>
+						{/if}
+						{#if $config?.features?.enable_calendar_caldav}
+							<button type="button" on:click={() => (showConnectCalDAVModal = true)}>
+								<Link className="size-3.5" />
+								<span class="flex-1 text-left">{$i18n.t('Add CalDAV account…')}</span>
+							</button>
+						{/if}
 					</DropdownMenu>
 				</Dropdown>
 

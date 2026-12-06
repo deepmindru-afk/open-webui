@@ -524,6 +524,9 @@ type Config = {
 		enable_automations?: boolean;
 		enable_automation_webhooks?: boolean;
 		enable_calendar?: boolean;
+		enable_calendar_subscriptions?: boolean;
+		enable_calendar_caldav?: boolean;
+		enable_calendar_publishing?: boolean;
 		enable_subagents?: boolean;
 		enable_plugins?: boolean;
 		enable_tools?: boolean;
@@ -538,6 +541,7 @@ type Config = {
 		enable_follow_up_generation: boolean;
 		enable_tags_generation: boolean;
 		enable_version_update_check: boolean;
+		offline_mode: boolean;
 		enable_pyodide_file_persistence?: boolean;
 		folder_max_file_count?: number;
 		websocket_heartbeat_interval?: number | null;

@@ -1,5 +1,7 @@
 import { getUsageTokenCount } from '$lib/utils';
 
+export type ContextBreakdown = { system: number; tools: number; summary: number };
+
 type ContextMessage = {
 	content?: unknown;
 	output?: unknown[];
@@ -10,6 +12,7 @@ type ContextMessage = {
 	contextSummary?: string | null;
 	context_summary?: string | null;
 	error?: unknown;
+	contextBreakdown?: ContextBreakdown;
 };
 
 type CheckpointItem = { type?: string; status?: string; call_id?: string; summary?: string };
@@ -26,12 +29,34 @@ export const estimateTokens = (value: unknown): number => {
 	return Math.max(1, Math.floor(String(value).length / 4));
 };
 
+// Not counted: our own bookkeeping, plus reasoning ciphertext whose length says nothing about its tokens.
+const OUTPUT_METADATA_KEYS = new Set([
+	'encrypted_content',
+	'id',
+	'original_arguments',
+	'display_labels',
+	'tool_id',
+	'tool_type',
+	'started_at',
+	'ended_at',
+	'duration'
+]);
+
+const estimateOutputTokens = (output: unknown[]): number =>
+	estimateTokens(
+		output.map((item) =>
+			item && typeof item === 'object'
+				? Object.fromEntries(Object.entries(item).filter(([key]) => !OUTPUT_METADATA_KEYS.has(key)))
+				: item
+		)
+	);
+
 export const estimateMessagesTokens = (messages: ContextMessage[]): number =>
 	messages.reduce((total, message) => {
 		// Structured output already includes the assistant text and tool calls.
 		let next = total + 4;
 		next += message.output?.length
-			? estimateTokens(message.output)
+			? estimateOutputTokens(message.output)
 			: estimateTokens(message.content) + estimateTokens(message.tool_calls);
 		if (message.files?.length) {
 			next += estimateTokens(
@@ -147,4 +172,17 @@ export const estimateRequestTokens = (messages: ContextMessage[], system: string
 		}
 	}
 	return estimateTokens(system) + estimateTokens(summary) + estimateMessagesTokens(sentMessages);
+};
+
+export const getContextBreakdown = (messages: ContextMessage[], total: number) => {
+	const parts = messages.findLast((message) => message.contextBreakdown)?.contextBreakdown;
+	if (!parts) return null;
+	// The parts are chars/4 estimates while the total is usually measured, so split the total by
+	// each part's estimated share instead of subtracting estimates from it.
+	const conversation = estimateMessagesTokens(applyLatestSummaryCheckpoint(messages)[0]);
+	const scale = total / (parts.system + parts.tools + parts.summary + conversation || 1);
+	const system = Math.round(parts.system * scale);
+	const tools = Math.round(parts.tools * scale);
+	const summary = Math.round(parts.summary * scale);
+	return { system, tools, summary, conversation: Math.max(0, total - system - tools - summary) };
 };

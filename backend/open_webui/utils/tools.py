@@ -72,6 +72,7 @@ from open_webui.tools.builtin import (
     grep_knowledge_files,
     kb_exec,
     list_automations,
+    list_calendars,
     list_chat_files,
     list_knowledge,
     list_knowledge_bases,
@@ -1017,10 +1018,16 @@ async def get_builtin_tools(
     ):
         builtin_functions.extend([search_tasks, get_task, create_task, update_task])
 
-    # Calendar tools - search/create/update/delete events
+    # Calendar tools - list calendars, search/create/update/delete events
     if is_builtin_tool_enabled('calendar') and config.get('calendar.enable') and await has_user_permission('calendar'):
         builtin_functions.extend(
-            [search_calendar_events, create_calendar_event, update_calendar_event, delete_calendar_event]
+            [
+                list_calendars,
+                search_calendar_events,
+                create_calendar_event,
+                update_calendar_event,
+                delete_calendar_event,
+            ]
         )
 
     if (
@@ -1715,6 +1722,9 @@ async def get_machine_tools(
     session_id = metadata.get('chat_id')
     if session_id:
         headers['X-Session-Id'] = session_id
+    # Like background sub-agents: a channel can't be continued later, and automation and sub-agent runs end with
+    # their reply.
+    background = is_saved_chat_id(session_id) and not metadata.get('automation_id') and not metadata.get('internal')
 
     headers.update(machine_headers(connection))
 
@@ -1745,10 +1755,17 @@ async def get_machine_tools(
             tool_spec['description'] = (
                 tool_spec.get('description', '') + f'\n\nThe current working directory is: {machine_cwd}'
             )
+        if function_name == 'run_command' and background:
+            tool_spec['description'] = (
+                tool_spec.get('description', '')
+                + '\n\nA command still running when the call returns keeps running, and its result starts your '
+                'next reply when it exits.'
+            )
 
         async def make_tool_function(fn_name, srv_data, hdrs, cks):
             async def tool_function(**kwargs):
                 call_headers = dict(hdrs)
+                current = connection
                 if connection.get('template_id'):
                     current = await find_machine_connection(
                         user, machine_id, {**metadata, 'scope': connection.get('scope')}, request=request
@@ -1759,7 +1776,7 @@ async def get_machine_tools(
                 params = dict(kwargs)
                 if fn_name == 'display_file':
                     params.pop('page', None)
-                return await execute_tool_server(
+                result = await execute_tool_server(
                     url=srv_data['url'],
                     headers=call_headers,
                     cookies=cks,
@@ -1767,6 +1784,22 @@ async def get_machine_tools(
                     params=params,
                     server_data=srv_data,
                 )
+                process = result[0] if isinstance(result, tuple) else result
+                if (
+                    fn_name == 'run_command'
+                    and background
+                    and isinstance(process, dict)
+                    and process.get('status') == 'running'
+                ):
+                    from open_webui.utils.subagents import insert_process_message
+
+                    asyncio.create_task(insert_process_message(request, user, metadata, current, process))
+                    process['note'] = (
+                        'Still running. Its result starts your next reply when it exits. Do only other work, then '
+                        'end this reply with one line on what is running. Do not poll it with get_process_status '
+                        'or set a timer for it.'
+                    )
+                return result
 
             return tool_function
 

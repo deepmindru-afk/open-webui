@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolveMachineTarget } from '$lib/apis/machines';
 	import type { MachineContext } from '$lib/types';
-	import { estimateRequestTokens } from '$lib/utils/contextUsage';
+	import { estimateRequestTokens, getContextBreakdown } from '$lib/utils/contextUsage';
 	import { resolveLocalizedFunction } from '$lib/utils/localizedContent';
 	import { functions as localizedFunctions } from '$lib/stores';
 	import DOMPurify from 'dompurify';
@@ -89,7 +89,7 @@
 	import ModelSelector from './ModelSelector.svelte';
 	import ModelControls from './MessageInput/ModelControls.svelte';
 
-	import ToolServersModal from './ToolServersModal.svelte';
+	import ConnectorsModal from './ConnectorsModal.svelte';
 	import SkillsModal from './SkillsModal.svelte';
 
 	import RichTextInput from '../common/RichTextInput.svelte';
@@ -588,6 +588,7 @@
 			estimated_tokens: estimatedTokens,
 			threshold: null,
 			percent: null,
+			breakdown: getContextBreakdown(messages, estimatedTokens),
 			source: 'estimated'
 		};
 	};
@@ -1942,7 +1943,7 @@
 	/>
 {/if}
 
-<ToolServersModal
+<ConnectorsModal
 	bind:show={showTools}
 	{selectedToolIds}
 	onConnect={(id) =>
@@ -2197,6 +2198,7 @@
 										queuedCount={messageQueue.length}
 										todoCount={chatTodos.length}
 										{chatId}
+										showContextDetails={false}
 									/>
 								</div>
 							</div>

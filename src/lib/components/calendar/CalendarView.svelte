@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { focusIfLost } from '$lib/utils/listFocus';
-	import { createEventDispatcher, getContext, tick } from 'svelte';
+	import { createEventDispatcher, getContext, onMount, tick } from 'svelte';
 	import { settings } from '$lib/stores';
 	import type { CalendarEventModel, CalendarModel } from '$lib/apis/calendar';
 	import CalendarEventChip from './CalendarEventChip.svelte';
@@ -191,6 +191,20 @@
 		}).format(Math.round(minutes));
 	}
 
+	// The now line in week and day views, moved on each minute boundary.
+	let now = new Date();
+	onMount(() => {
+		let timer: ReturnType<typeof setTimeout>;
+		const tickNow = () => {
+			now = new Date();
+			timer = setTimeout(tickNow, 60_000 - (now.getTime() % 60_000));
+		};
+		tickNow();
+		return () => clearTimeout(timer);
+	});
+	$: nowMinute = now.getHours() * 60 + now.getMinutes();
+	$: showNow = timeColumns.some((d) => d.toDateString() === now.toDateString());
+
 	// Open week and day views scrolled to the current hour.
 	let scroller: HTMLElement;
 	$: if (scroller) {
@@ -206,8 +220,21 @@
 	// How far below the event's top it was grabbed, so it lands where it is drawn.
 	let grabOffsetPx = 0;
 
+	// Events in a subscribed calendar come from its link alone; a calendar shared to view can't be changed.
+	// A CalDAV calendar is written back to its server.
+	$: readOnlyCalendarIds = new Set(
+		calendars
+			.filter((c) => (c.data?.source && c.data.source.type !== 'caldav') || !c.write_access)
+			.map((c) => c.id)
+	);
+
 	function canMove(e: CalendarEventModel): boolean {
-		return !e.rrule && !e.instance_id && !e.meta?.automation_id;
+		return (
+			!e.rrule &&
+			!e.instance_id &&
+			!e.meta?.automation_id &&
+			!readOnlyCalendarIds.has(e.calendar_id)
+		);
 	}
 
 	function startDrag(e: DragEvent, event: CalendarEventModel) {
@@ -463,13 +490,23 @@
 					<div class="grid" style="grid-template-columns: {gridCols}; height: {24 * HOUR_REM}rem;">
 						<div class="relative select-none">
 							{#each hours.slice(1) as hour}
-								<div
-									class="absolute right-2 -translate-y-1/2 text-[0.625rem] text-base-400 dark:text-base-500"
-									style="top: {hour * HOUR_REM}rem;"
-								>
-									{formatHour(hour)}
-								</div>
+								{#if !showNow || (Math.abs(hour * 60 - nowMinute) / 60) * HOUR_REM >= MIN_EVENT_REM}
+									<div
+										class="absolute right-2 -translate-y-1/2 text-[0.625rem] text-base-400 dark:text-base-500"
+										style="top: {hour * HOUR_REM}rem;"
+									>
+										{formatHour(hour)}
+									</div>
+								{/if}
 							{/each}
+							{#if showNow}
+								<div
+									class="absolute right-2 -translate-y-1/2 text-[0.625rem] font-medium text-blue-500"
+									style="top: {(nowMinute / 60) * HOUR_REM}rem;"
+								>
+									{formatTime(now.getTime())}
+								</div>
+							{/if}
 						</div>
 
 						{#each timeColumns as day}
@@ -541,6 +578,16 @@
 										</div>
 									</button>
 								{/each}
+
+								{#if showNow}
+									<div
+										class="absolute inset-x-0 z-10 h-px pointer-events-none {day.toDateString() ===
+										now.toDateString()
+											? 'bg-blue-500'
+											: 'bg-blue-500/30'}"
+										style="top: {(nowMinute / 60) * HOUR_REM}rem;"
+									></div>
+								{/if}
 							</div>
 						{/each}
 					</div>
