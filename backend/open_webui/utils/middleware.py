@@ -43,7 +43,7 @@ from open_webui.env import (
     ENABLE_RESPONSES_API_STATEFUL,
     ENABLE_TOOL_SERVERS,
     GLOBAL_LOG_LEVEL,
-    RAG_SYSTEM_CONTEXT,
+    RETRIEVAL_SYSTEM_CONTEXT,
 )
 from open_webui.events import EVENTS, build_event, publish_event
 from open_webui.models.access_grants import AccessGrants
@@ -53,7 +53,7 @@ from open_webui.models.config import Config
 from open_webui.models.folders import Folders
 from open_webui.models.models import Models
 from open_webui.models.users import UserModel, Users
-from open_webui.retrieval.utils import filter_source_metadata, get_sources_from_items
+from open_webui.retrieval.utils import filter_source_metadata, get_app_reranking_function, get_sources_from_items
 from open_webui.routers.images import (
     CreateImageForm,
     EditImageForm,
@@ -453,7 +453,7 @@ def merge_streamed_reasoning_details(target: list, details) -> None:
                 existing[key] = value
 
 
-CITATION_TOOL_NAMES = ('fetch_url', 'view_file', 'view_knowledge_file', 'query_knowledge_files', 'query_chat_files')
+CITATION_TOOL_NAMES = ('fetch_url', 'view_file', 'query_knowledge_files', 'query_chat_files')
 
 
 def get_citation_source_from_tool_result(
@@ -477,7 +477,7 @@ def get_citation_source_from_tool_result(
         if isinstance(tool_result, dict) and 'error' in tool_result:
             return []
 
-        if tool_name in ('view_knowledge_file', 'view_file'):
+        if tool_name == 'view_file':
             if not isinstance(tool_result, dict):
                 return []
 
@@ -843,7 +843,7 @@ async def apply_source_context_to_messages(
     if not context:
         return messages
 
-    if RAG_SYSTEM_CONTEXT:
+    if RETRIEVAL_SYSTEM_CONTEXT:
         return add_or_update_system_message(
             await rag_template(await Config.get('rag.template'), context, user_message),
             messages,
@@ -2019,11 +2019,7 @@ async def chat_completion_files_handler(
                     query, prefix=prefix, user=user
                 ),
                 k=rag_config.get('rag.top_k'),
-                reranking_function=(
-                    (lambda query, documents: request.app.state.RERANKING_FUNCTION(query, documents, user=user))
-                    if request.app.state.RERANKING_FUNCTION
-                    else None
-                ),
+                reranking_function=await get_app_reranking_function(request.app, user),
                 k_reranker=rag_config.get('rag.top_k_reranker'),
                 r=rag_config.get('rag.relevance_threshold'),
                 hybrid_bm25_weight=rag_config.get('rag.hybrid_bm25_weight'),
@@ -2998,23 +2994,55 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         mcp_tools_dict = {}
 
         if tool_ids:
-            resolved_tool_ids = []
-            for tool_id in tool_ids:
-                if tool_id.startswith('server:mcp:'):
-                    try:
-                        server_id = tool_id[len('server:mcp:') :]
+            server_ids = list(
+                dict.fromkeys(
+                    tool_id.removeprefix('server:mcp:') for tool_id in tool_ids if tool_id.startswith('server:mcp:')
+                )
+            )
+            resolved_tool_ids = [tool_id for tool_id in tool_ids if not tool_id.startswith('server:mcp:')]
 
-                        result = await connect_mcp_server(
-                            request,
-                            server_id,
-                            user,
-                            extra_params,
-                        )
+            if server_ids:
+                mcp_tasks = [
+                    asyncio.create_task(connect_mcp_server(request, server_id, user, extra_params))
+                    for server_id in server_ids
+                ]
+                try:
+                    mcp_results = await asyncio.gather(*mcp_tasks, return_exceptions=True)
+                except BaseException:
+                    for task in mcp_tasks:
+                        task.cancel()
+                    try:
+                        await asyncio.gather(*mcp_tasks, return_exceptions=True)
+                    finally:
+                        for task in mcp_tasks:
+                            if task.done() and not task.cancelled() and task.exception() is None:
+                                result = task.result()
+                                if isinstance(result, tuple):
+                                    client, _ = result
+                                    try:
+                                        await client.disconnect()
+                                    except asyncio.CancelledError:
+                                        pass
+                                    except Exception as e:
+                                        log.debug('Error disconnecting MCP client: %s', e)
+                    raise
+
+                mcp_clients = {
+                    server_id: result[0]
+                    for server_id, result in zip(server_ids, mcp_results)
+                    if isinstance(result, tuple)
+                }
+                if mcp_clients:
+                    metadata['mcp_clients'] = mcp_clients
+
+                for server_id, result in zip(server_ids, mcp_results):
+                    try:
+                        if isinstance(result, BaseException):
+                            raise result
                         if result is None:
                             continue
 
                         client, tool_specs = result
-                        mcp_clients[server_id] = client
 
                         if client.instructions:
                             form_data['messages'] = add_or_update_system_message(
@@ -3062,8 +3090,6 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                                 }
                             )
                         continue
-                else:
-                    resolved_tool_ids.append(tool_id)
 
             if resolved_tool_ids:
                 tools_dict = await get_tools(
@@ -3116,9 +3142,6 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             agents_md = await get_machine_agents_md(request, user, metadata, extra_params)
             if agents_md:
                 form_data['messages'] = add_machine_agents_md(form_data['messages'], agents_md)
-
-        if mcp_clients:
-            metadata['mcp_clients'] = mcp_clients
 
         # Inject builtin tools for native function calling based on enabled features and model capability.
         # Only inject when the request originates from the UI (identified by session_id).
@@ -3354,7 +3377,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
     message_id = metadata.get('message_id')
     if message_id and (is_saved_chat_id(chat_id) or is_temporary_chat_id(chat_id)):
-        context_breakdown = estimate_context_breakdown(form_data, context_summary)
+        context_breakdown = estimate_context_breakdown(
+            form_data, context_summary, ((model.get('info') or {}).get('params') or {}).get('system')
+        )
         await event_emitter({'type': 'chat:completion', 'data': {'context_breakdown': context_breakdown}})
         if is_saved_chat_id(chat_id):
             await Chats.upsert_message_to_chat_by_id_and_message_id(

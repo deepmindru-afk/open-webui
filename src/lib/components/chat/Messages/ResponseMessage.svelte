@@ -251,6 +251,7 @@
 
 	let loadingSpeech = false;
 	let speakAbort: AbortController | null = null;
+	let getVoicesLoop: ReturnType<typeof setInterval> | undefined;
 
 	let showRateComment = false;
 
@@ -270,6 +271,7 @@
 	const stopAudio = () => {
 		speakAbort?.abort();
 		speakAbort = null;
+		clearInterval(getVoicesLoop);
 
 		try {
 			speechSynthesis.cancel();
@@ -303,7 +305,7 @@
 
 		if ($config.audio.tts.engine === '' && $settings.audio?.tts?.engine !== 'browser-kokoro') {
 			let voices = [];
-			const getVoicesLoop = setInterval(() => {
+			getVoicesLoop = setInterval(() => {
 				voices = speechSynthesis.getVoices();
 				if (voices.length > 0) {
 					clearInterval(getVoicesLoop);
@@ -731,6 +733,8 @@
 	});
 
 	onDestroy(() => {
+		clearInterval(getVoicesLoop);
+
 		if (buttonsContainerElement) {
 			buttonsContainerElement.removeEventListener('wheel', buttonsWheelHandler);
 		}
@@ -753,7 +757,7 @@
 	<div
 		class=" flex w-full message-{message.id}"
 		id="message-{message.id}"
-		dir={$settings.chatDirection}
+		dir={$settings?.chatDirection === 'auto' ? undefined : $settings?.chatDirection}
 		style="scroll-margin-top: 3rem;"
 	>
 		<div class={`shrink-0 ltr:mr-2 rtl:ml-2 hidden @lg:flex mt-0.5 `}>
@@ -763,7 +767,7 @@
 			/>
 		</div>
 
-		<div class="flex-auto w-0 pl-1 relative">
+		<div class="flex-auto w-0 ps-1 relative">
 			{#if !compactPreview}
 				<Name>
 					<Tooltip content={localizedModelName} placement="top-start">
@@ -804,10 +808,7 @@
 						{/if}
 
 						{#if message?.files && message.files?.filter( (f) => ['image', 'video', 'file'].includes(f.type) ).length > 0}
-							<div
-								class="my-1 w-full flex overflow-x-auto gap-2 flex-wrap"
-								dir={$settings?.chatDirection ?? 'auto'}
-							>
+							<div class="my-1 w-full flex overflow-x-auto gap-2 flex-wrap">
 								{#each message.files.filter( (f) => ['image', 'video', 'file'].includes(f.type) ) as file}
 									<div>
 										{#if file.type === 'image' || (file?.content_type ?? '').startsWith('image/')}
@@ -1034,7 +1035,7 @@
 							{#if !compacting && !message.done && !message.error && (hasResponseContent || !hasVisibleStatus)}
 								<div class="text-[0.90625rem] leading-relaxed">
 									<span
-										class="inline-block w-[0.125rem] h-3.5 bg-base-400 dark:bg-base-500 ml-0.5 animate-cursor-pulse align-text-bottom"
+										class="inline-block w-[0.125rem] h-3.5 bg-base-400 dark:bg-base-500 ms-0.5 animate-cursor-pulse align-text-bottom"
 									></span>
 								</div>
 							{/if}
@@ -1069,7 +1070,7 @@
 						>
 							<time
 								datetime={new Date(responseTimestamp * 1000).toISOString()}
-								class="ml-1 shrink-0 whitespace-nowrap text-[0.6875rem] tabular-nums text-base-400 dark:text-base-600 select-none"
+								class="ms-1 shrink-0 whitespace-nowrap text-[0.6875rem] tabular-nums text-base-400 dark:text-base-600 select-none"
 							>
 								{formatMessageTimestamp(responseTimestamp * 1000, $i18n.language)}
 							</time>
@@ -1795,7 +1796,7 @@
 										>
 											<time
 												datetime={new Date(responseTimestamp * 1000).toISOString()}
-												class="hover-reveal ml-1 shrink-0 whitespace-nowrap text-[0.6875rem] tabular-nums text-base-400 dark:text-base-600 select-none"
+												class="hover-reveal ms-1 shrink-0 whitespace-nowrap text-[0.6875rem] tabular-nums text-base-400 dark:text-base-600 select-none"
 											>
 												{formatMessageTimestamp(responseTimestamp * 1000, $i18n.language)}
 											</time>

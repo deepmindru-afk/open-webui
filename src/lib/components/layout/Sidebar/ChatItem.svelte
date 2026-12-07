@@ -121,7 +121,8 @@
 
 	export let onDragEnd = () => {};
 
-	function formatTimeAgo(timestamp: number): string {
+	// Reactive so the label re-renders on language change: the template calls it untracked.
+	$: formatTimeAgo = (timestamp: number): string => {
 		const now = Date.now();
 		const diff = now - timestamp * 1000; // timestamp is in seconds
 
@@ -138,7 +139,7 @@
 		if (hours > 0) return $i18n.t('{{COUNT}}h', { COUNT: hours, context: 'time_ago' });
 		if (minutes > 0) return $i18n.t('{{COUNT}}m', { COUNT: minutes, context: 'time_ago' });
 		return $i18n.t('1m', { context: 'time_ago' });
-	}
+	};
 
 	let chat = null;
 
@@ -639,7 +640,7 @@
 
 {#snippet chatItemContent()}
 	{#if pendingApproval || active || unread}
-		<div class="shrink-0 self-center pr-2">
+		<div class="shrink-0 self-center pe-2">
 			<div class="size-3 flex items-center justify-center">
 				{#if pendingApproval}
 					<div
@@ -657,13 +658,18 @@
 		</div>
 	{/if}
 
-	<div class="flex self-center flex-1 w-full min-w-0">
+	<!-- Room for the actions sits outside the dir="auto" title, so it stays on the UI's end side. -->
+	<div
+		class="flex self-center flex-1 w-full min-w-0 {($mobile || showInlineActions) &&
+		(!readonly || canRename) &&
+		!selecting
+			? 'pe-12'
+			: ''}"
+	>
 		<div
 			dir="auto"
-			class="text-left self-center overflow-hidden w-full h-5 truncate {unread
+			class="[text-align:match-parent] self-center overflow-hidden w-full h-5 truncate {unread
 				? 'font-normal text-base-800 dark:text-base-200'
-				: ''} {($mobile || showInlineActions) && (!readonly || canRename) && !selecting
-				? 'pr-12'
 				: ''}"
 		>
 			{title}
@@ -681,7 +687,7 @@
 	<!-- Time ago indicator -->
 	{#if (updatedAt ?? createdAt) && !showInlineActions && !($mobile && (!readonly || canRename))}
 		<div
-			class="shrink-0 self-center text-[0.625rem] text-base-400 dark:text-base-500 pl-2"
+			class="shrink-0 self-center text-[0.625rem] text-base-400 dark:text-base-500 ps-2"
 			aria-hidden="true"
 		>
 			{formatTimeAgo((updatedAt ?? createdAt) as number)}
@@ -758,7 +764,7 @@
 				aria-label={$i18n.t('Rename')}
 				id="chat-title-input-{id}"
 				bind:value={chatTitle}
-				class=" bg-transparent w-full outline-hidden mr-10"
+				class=" bg-transparent w-full outline-hidden me-10"
 				placeholder={generating ? $i18n.t('Generating...') : ''}
 				disabled={generating}
 				on:keydown={chatTitleInputKeydownHandler}
@@ -788,7 +794,7 @@
 					aria-checked={multiSelected}
 					disabled={readonly || $selectionBusy}
 					aria-label={$i18n.t('Select {{name}}', { name: title })}
-					class="mr-2 flex size-3.5 shrink-0 self-center items-center justify-center rounded border disabled:opacity-40 {multiSelected
+					class="me-2 flex size-3.5 shrink-0 self-center items-center justify-center rounded border disabled:opacity-40 {multiSelected
 						? 'border-base-900 bg-base-900 text-base-0 dark:border-base-200 dark:bg-base-200 dark:text-base-900'
 						: 'border-base-300 dark:border-base-600'}"
 					on:click|stopPropagation={(event) => chatSelection?.select(id, event.shiftKey)}
@@ -797,7 +803,7 @@
 				</button>
 			{/if}
 			{#if ownerUserId || participants.length > 1}
-				<div class="flex items-center self-center shrink-0 mr-2">
+				<div class="flex items-center self-center shrink-0 me-2">
 					<ChatParticipants
 						{participants}
 						owner={ownerUserId ? { id: ownerUserId, name: ownerName } : null}
@@ -870,9 +876,9 @@
 				? 'selected'
 				: showInlineActions
 					? 'selected'
-					: 'hover-reveal'} absolute {className === 'pr-2'
-				? 'right-[0.5rem]'
-				: 'right-1'} inset-y-0 mr-1.5 flex items-center"
+					: 'hover-reveal'} absolute {className === 'pe-2'
+				? 'end-[0.5rem]'
+				: 'end-1'} inset-y-0 me-1.5 flex items-center"
 		>
 			{#if confirmEdit}
 				<div

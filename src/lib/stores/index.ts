@@ -90,8 +90,11 @@ export const teams = writable<Team[]>([]);
 export {
 	chats,
 	pinnedChats,
-	recentChats,
-	refreshRecentChats,
+	activity,
+	activityMoreWaiting,
+	refreshActivity,
+	activityView,
+	setActivityView,
 	activeFolders,
 	refreshActiveFolders
 } from './chatList';
@@ -479,6 +482,7 @@ type Config = {
 		tts: { engine: string; voice: string; split_on: string };
 	};
 	license_metadata: any;
+	user_count?: number;
 	status: boolean;
 	name: string;
 	version: string;
@@ -528,6 +532,7 @@ type Config = {
 		enable_calendar_caldav?: boolean;
 		enable_calendar_publishing?: boolean;
 		enable_subagents?: boolean;
+		enable_skill_lazy_loading?: boolean;
 		enable_plugins?: boolean;
 		enable_tools?: boolean;
 		enable_functions?: boolean;

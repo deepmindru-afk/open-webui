@@ -6,6 +6,7 @@ Each call runs the source plus that one method call in a Monty worker, with JSON
 
 import ast
 import asyncio
+import copy
 import inspect
 import logging
 import types
@@ -335,7 +336,9 @@ async def load_sandboxed_tool(tool_id: str, content: str):
     """The same (tool, frontmatter, module) as `load_tool_module_by_id`, without running the source here."""
     frontmatter = extract_frontmatter(content)
     if frontmatter.get('requirements'):
-        raise ValueError('The tool sandbox cannot install packages; remove `requirements` from the frontmatter.')
+        raise HTTPException(
+            400, 'The tool sandbox cannot install packages; remove `requirements` from the frontmatter.'
+        )
 
     tree = ast.parse(content)
     tools = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Tools'), None)
@@ -353,6 +356,8 @@ async def load_sandboxed_tool(tool_id: str, content: str):
     models = {name: _model(node) for name, node in nested.items()}
     Valves, UserValves = models.get('Valves'), models.get('UserValves')
     tool = types.SimpleNamespace(**_attributes(tools), **models)
+    # Keep original Field defaults before rewriting them for Monty.
+    public = copy.deepcopy(public)
 
     # The source Monty runs: no pydantic, no nested Valves classes, plain defaults.
     tree.body = [

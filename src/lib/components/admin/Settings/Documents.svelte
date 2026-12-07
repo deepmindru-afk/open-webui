@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { config } from '$lib/stores';
+	import { config, socket } from '$lib/stores';
 	import { getBackendConfig } from '$lib/apis';
 	import { toast } from 'svelte-sonner';
 
@@ -16,11 +16,12 @@
 		getRerankingConfig,
 		updateRerankingConfig,
 		getRAGConfig,
-		updateRAGConfig
+		updateRAGConfig,
+		getReindexStatus,
+		startReindex,
+		stopReindex
 	} from '$lib/apis/retrieval';
 
-	import { reindexKnowledgeFiles, reindexKnowledgeMetadata } from '$lib/apis/knowledge';
-	import { reindexMemoryVectors } from '$lib/apis/memories';
 	import { deleteAllFiles } from '$lib/apis/files';
 
 	import ResetUploadDirConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
@@ -47,6 +48,8 @@
 	let showResetConfirm = false;
 	let showResetUploadDirConfirm = false;
 	let showReindexConfirm = false;
+	// The running reindex, as its last progress event reported it.
+	let reindex: { stage: string | null; done: number; total: number; failed: number } | null = null;
 	let showEmbeddingAdvanced = false;
 	let showExternalDocumentLoaderHeadersHint = false;
 
@@ -416,53 +419,62 @@
 			}
 		}
 
-		const res = await updateRAGConfig(localStorage.token, {
-			...RAGConfig,
-			// Convert null (from cleared number inputs) to empty string so the backend
-			// can distinguish "clear this field" from "don't change this field"
-			FILE_MAX_SIZE: RAGConfig.FILE_MAX_SIZE ?? '',
-			FILE_MAX_COUNT: RAGConfig.FILE_MAX_COUNT ?? '',
-			KNOWLEDGE_MAX_UPLOAD_COUNT: RAGConfig.KNOWLEDGE_MAX_UPLOAD_COUNT ?? '',
-			KNOWLEDGE_MAX_FILE_COUNT: RAGConfig.KNOWLEDGE_MAX_FILE_COUNT ?? '',
-			KNOWLEDGE_MAX_FILE_SIZE: RAGConfig.KNOWLEDGE_MAX_FILE_SIZE ?? '',
-			FILE_IMAGE_COMPRESSION_WIDTH: RAGConfig.FILE_IMAGE_COMPRESSION_WIDTH ?? '',
-			FILE_IMAGE_COMPRESSION_HEIGHT: RAGConfig.FILE_IMAGE_COMPRESSION_HEIGHT ?? '',
-			ALLOWED_FILE_EXTENSIONS: RAGConfig.ALLOWED_FILE_EXTENSIONS.split(',')
-				.map((ext) => ext.trim())
-				.filter((ext) => ext !== ''),
-			DOCLING_PARAMS:
-				typeof RAGConfig.DOCLING_PARAMS === 'string' && RAGConfig.DOCLING_PARAMS.trim() !== ''
-					? JSON.parse(RAGConfig.DOCLING_PARAMS)
-					: {},
-			EXTERNAL_DOCUMENT_LOADER_HEADERS:
-				typeof RAGConfig.EXTERNAL_DOCUMENT_LOADER_HEADERS === 'string' &&
-				RAGConfig.EXTERNAL_DOCUMENT_LOADER_HEADERS.trim() !== ''
-					? JSON.parse(RAGConfig.EXTERNAL_DOCUMENT_LOADER_HEADERS)
-					: {},
-			CONTENT_EXTRACTION_SUPPORTED_MEDIA_MIME_TYPES:
-				RAGConfig.CONTENT_EXTRACTION_SUPPORTED_MEDIA_MIME_TYPES === null
-					? undefined
-					: RAGConfig.CONTENT_EXTRACTION_SUPPORTED_MEDIA_MIME_TYPES.split(',')
-							.map((mimeType: string) => mimeType.trim())
-							.filter((mimeType: string) => mimeType !== ''),
-			MISTRAL_OCR_PARAMS:
-				typeof RAGConfig.MISTRAL_OCR_PARAMS === 'string' &&
-				RAGConfig.MISTRAL_OCR_PARAMS.trim() !== ''
-					? JSON.parse(RAGConfig.MISTRAL_OCR_PARAMS)
-					: {},
-			MINERU_PARAMS:
-				typeof RAGConfig.MINERU_PARAMS === 'string' && RAGConfig.MINERU_PARAMS.trim() !== ''
-					? JSON.parse(RAGConfig.MINERU_PARAMS)
-					: {},
-			MINERU_FILE_EXTENSIONS: RAGConfig.MINERU_FILE_EXTENSIONS.split(',')
-				.map((ext) => ext.trim())
-				.filter((ext) => ext !== '')
-		});
-		if (res) {
+		try {
+			const res = await updateRAGConfig(localStorage.token, {
+				...RAGConfig,
+				// Convert null (from cleared number inputs) to empty string so the backend
+				// can distinguish "clear this field" from "don't change this field"
+				FILE_MAX_SIZE: RAGConfig.FILE_MAX_SIZE ?? '',
+				FILE_MAX_COUNT: RAGConfig.FILE_MAX_COUNT ?? '',
+				KNOWLEDGE_MAX_UPLOAD_COUNT: RAGConfig.KNOWLEDGE_MAX_UPLOAD_COUNT ?? '',
+				KNOWLEDGE_MAX_FILE_COUNT: RAGConfig.KNOWLEDGE_MAX_FILE_COUNT ?? '',
+				KNOWLEDGE_MAX_FILE_SIZE: RAGConfig.KNOWLEDGE_MAX_FILE_SIZE ?? '',
+				FILE_IMAGE_COMPRESSION_WIDTH: RAGConfig.FILE_IMAGE_COMPRESSION_WIDTH ?? '',
+				FILE_IMAGE_COMPRESSION_HEIGHT: RAGConfig.FILE_IMAGE_COMPRESSION_HEIGHT ?? '',
+				ALLOWED_FILE_EXTENSIONS: RAGConfig.ALLOWED_FILE_EXTENSIONS.split(',')
+					.map((ext) => ext.trim())
+					.filter((ext) => ext !== ''),
+				DOCLING_PARAMS:
+					typeof RAGConfig.DOCLING_PARAMS === 'string' && RAGConfig.DOCLING_PARAMS.trim() !== ''
+						? JSON.parse(RAGConfig.DOCLING_PARAMS)
+						: {},
+				EXTERNAL_DOCUMENT_LOADER_HEADERS:
+					typeof RAGConfig.EXTERNAL_DOCUMENT_LOADER_HEADERS === 'string' &&
+					RAGConfig.EXTERNAL_DOCUMENT_LOADER_HEADERS.trim() !== ''
+						? JSON.parse(RAGConfig.EXTERNAL_DOCUMENT_LOADER_HEADERS)
+						: {},
+				CONTENT_EXTRACTION_SUPPORTED_MEDIA_MIME_TYPES:
+					RAGConfig.CONTENT_EXTRACTION_SUPPORTED_MEDIA_MIME_TYPES === null
+						? undefined
+						: RAGConfig.CONTENT_EXTRACTION_SUPPORTED_MEDIA_MIME_TYPES.split(',')
+								.map((mimeType: string) => mimeType.trim())
+								.filter((mimeType: string) => mimeType !== ''),
+				MISTRAL_OCR_PARAMS:
+					typeof RAGConfig.MISTRAL_OCR_PARAMS === 'string' &&
+					RAGConfig.MISTRAL_OCR_PARAMS.trim() !== ''
+						? JSON.parse(RAGConfig.MISTRAL_OCR_PARAMS)
+						: {},
+				MINERU_PARAMS:
+					typeof RAGConfig.MINERU_PARAMS === 'string' && RAGConfig.MINERU_PARAMS.trim() !== ''
+						? JSON.parse(RAGConfig.MINERU_PARAMS)
+						: {},
+				MINERU_FILE_EXTENSIONS: RAGConfig.MINERU_FILE_EXTENSIONS.split(',')
+					.map((ext) => ext.trim())
+					.filter((ext) => ext !== '')
+			});
+			if (!res) throw new Error($i18n.t('Failed to update settings'));
 			config.set(await getBackendConfig());
 			savedConfig = { ...savedConfig, ...structuredClone(RAGConfig) };
+			dispatch('save');
+		} catch (error) {
+			toast.error(
+				error instanceof Error
+					? error.message
+					: Array.isArray(error)
+						? error.map((entry) => entry.msg).join('\n')
+						: String(error)
+			);
 		}
-		dispatch('save');
 	};
 
 	const setEmbeddingConfig = async () => {
@@ -527,6 +539,71 @@
 		await tick();
 		savedConfig = structuredClone(settings);
 	});
+
+	const reindexStageLabel = (stage: string | null) =>
+		({
+			memories: $i18n.t('memories'),
+			knowledge_metadata: $i18n.t('knowledge search'),
+			knowledge_files: $i18n.t('knowledge files'),
+			unlinked_files: $i18n.t('other files')
+		})[stage ?? ''] ?? '';
+
+	$: reindexProgress = !reindex
+		? ''
+		: !reindex.total
+			? $i18n.t('Reindexing {{stage}}…', { stage: reindexStageLabel(reindex.stage) })
+			: [
+					$i18n.t('Reindexing {{stage}}: {{done}} of {{total}}', {
+						stage: reindexStageLabel(reindex.stage),
+						done: reindex.done,
+						total: reindex.total
+					}),
+					reindex.failed ? $i18n.t('{{count}} failed', { count: reindex.failed }) : ''
+				]
+					.filter(Boolean)
+					.join(' · ');
+
+	onMount(() => {
+		getReindexStatus(localStorage.token)
+			.then((res) => {
+				if (res?.running) reindex ??= { stage: null, done: 0, total: 0, failed: 0 };
+			})
+			.catch(() => {});
+
+		const onReindexProgress = ({
+			status,
+			...progress
+		}: {
+			status: string;
+			stage: string | null;
+			done: number;
+			total: number;
+			failed: number;
+		}) => {
+			if (status === 'running') {
+				reindex = progress;
+				return;
+			}
+
+			reindex = null;
+			if (status === 'done' && progress.failed) {
+				toast.warning(
+					$i18n.t('Reindex finished with {{count}} failures. Check the server logs.', {
+						count: progress.failed
+					})
+				);
+			} else if (status === 'done') {
+				toast.success($i18n.t('Reindex complete'));
+			} else if (status === 'stopped') {
+				toast.info($i18n.t('Reindex stopped. Run it again to rebuild the remaining vectors.'));
+			} else {
+				toast.error($i18n.t('Reindex failed. Check the server logs.'));
+			}
+		};
+
+		$socket?.on('reindex:progress', onReindexProgress);
+		return () => $socket?.off('reindex:progress', onReindexProgress);
+	});
 </script>
 
 <ResetUploadDirConfirmDialog
@@ -561,34 +638,15 @@
 	bind:show={showReindexConfirm}
 	title={$i18n.t('Reindex Embedding Data')}
 	message={$i18n.t(
-		'Rebuild knowledge file, knowledge search, and memory vectors using the current embedding model.'
+		'Rebuild memory, knowledge search, and file vectors with the current embedding model. It runs in the background; search may return partial results until it finishes.'
 	)}
 	on:confirm={async () => {
-		const knowledgeRes = await reindexKnowledgeFiles(localStorage.token).catch((error) => {
+		const res = await startReindex(localStorage.token).catch((error) => {
 			toast.error(`${error}`);
 			return null;
 		});
-		if (!knowledgeRes) {
-			return;
-		}
-
-		const knowledgeMetadataRes = await reindexKnowledgeMetadata(localStorage.token).catch(
-			(error) => {
-				toast.error(`${error}`);
-				return null;
-			}
-		);
-		if (!knowledgeMetadataRes) {
-			return;
-		}
-
-		const memoryRes = await reindexMemoryVectors(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
-			return null;
-		});
-
-		if (memoryRes) {
-			toast.success($i18n.t('Success'));
+		if (res) {
+			reindex ??= { stage: null, done: 0, total: 0, failed: 0 };
 		}
 	}}
 />
@@ -608,7 +666,7 @@
 	{/if}
 
 	{#if RAGConfig}
-		<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pr-1.5">
+		<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pe-1.5">
 			<AdminSettingSection
 				title={$i18n.t('settings.admin.documents.sections.contentExtraction.title')}
 				first
@@ -920,7 +978,7 @@
 					>
 						<input
 							id={`${labelId}-control`}
-							class="w-16 rounded-lg border border-base-100/50 bg-base-50/40 px-2 text-right text-xs text-base-700 outline-hidden transition-colors focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:focus:border-blue-500"
+							class="w-16 rounded-lg border border-base-100/50 bg-base-50/40 px-2 text-end text-xs text-base-700 outline-hidden transition-colors focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:focus:border-blue-500"
 							type="number"
 							min="0"
 							bind:value={RAGConfig.DOCLING_API_TIMEOUT}
@@ -1116,7 +1174,7 @@
 					>
 						<input
 							id={`${labelId}-control`}
-							class="w-16 rounded-lg border border-base-100/50 bg-base-50/40 px-2 text-right text-xs text-base-700 outline-hidden transition-colors focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:focus:border-blue-500"
+							class="w-16 rounded-lg border border-base-100/50 bg-base-50/40 px-2 text-end text-xs text-base-700 outline-hidden transition-colors focus:border-blue-400 dark:border-base-0/[0.04] dark:bg-base-0/[0.03] dark:text-base-300 dark:focus:border-blue-500"
 							type="number"
 							min="1"
 							bind:value={RAGConfig.MINERU_API_TIMEOUT}
@@ -1606,6 +1664,9 @@
 											RAGConfig.RAG_RERANKING_MODEL = '';
 										} else if (e.target.value === '') {
 											RAGConfig.RAG_RERANKING_MODEL = 'BAAI/bge-reranker-v2-m3';
+										} else if (e.target.value === 'decisions') {
+											RAGConfig.RAG_RERANKING_MODEL = 'gpt-6-luna';
+											RAGConfig.RAG_EXTERNAL_RERANKER_URL ||= 'https://api.openai.com/v1';
 										}
 									}}
 								>
@@ -1613,10 +1674,11 @@
 										>{$i18n.t('Default (SentenceTransformers)')}</option
 									>
 									<option value="external">{$i18n.t('External')}</option>
+									<option value="decisions">Decisions API</option>
 								</SettingsSelect>
 							</AdminSettingRow>
 
-							{#if RAGConfig.RAG_RERANKING_ENGINE === 'external'}
+							{#if RAGConfig.RAG_RERANKING_ENGINE === 'external' || RAGConfig.RAG_RERANKING_ENGINE === 'decisions'}
 								<div class="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2">
 									<AdminSettingField
 										label={$i18n.t('settings.admin.documents.ragExternalRerankerUrl.label')}
@@ -2008,20 +2070,28 @@
 				</AdminSettingRow>
 				<AdminSettingRow
 					let:labelId
-					label={$i18n.t('settings.admin.documents.reindexKnowledgeAndMemoryVectors.label')}
-					description={$i18n.t(
-						'settings.admin.documents.reindexKnowledgeAndMemoryVectors.description'
-					)}
+					label={$i18n.t('settings.admin.documents.reindexVectors.label')}
+					description={reindexProgress ||
+						$i18n.t('settings.admin.documents.reindexVectors.description')}
 				>
 					<button
 						id={`${labelId}-control`}
 						class={actionButtonClass}
 						type="button"
-						on:click={() => {
-							showReindexConfirm = true;
+						on:click={async () => {
+							if (!reindex) {
+								showReindexConfirm = true;
+								return;
+							}
+
+							const res = await stopReindex(localStorage.token).catch((error) => {
+								toast.error(`${error}`);
+								return null;
+							});
+							if (res) reindex = null;
 						}}
 					>
-						{$i18n.t('settings.admin.documents.reindex.label')}
+						{reindex ? $i18n.t('Stop') : $i18n.t('settings.admin.documents.reindex.label')}
 					</button>
 				</AdminSettingRow>
 			</AdminSettingSection>

@@ -230,7 +230,7 @@
 							on:mousemove={() => {
 								selectedIndex = i;
 							}}
-							class="flex h-6 w-full items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] transition-colors duration-75 hover:bg-base-50/40 dark:hover:bg-base-800/40 {i ===
+							class="flex h-6 w-full items-center gap-2 rounded-xl px-2 text-start text-[0.8125rem] transition-colors duration-75 hover:bg-base-50/40 dark:hover:bg-base-800/40 {i ===
 							selectedIndex
 								? 'app-interactive-active selected-command-option-button'
 								: ''}"
@@ -266,7 +266,8 @@
 										// LICENSE covers this Open WebUI fallback logo.
 										// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 										// https://docs.openwebui.com/license.
-										e.currentTarget.src = '/favicon.png';
+										if (!e.currentTarget.src.endsWith('/favicon.png'))
+											e.currentTarget.src = '/favicon.png';
 									}}
 								/>
 							{:else if item.type === 'user'}
@@ -278,7 +279,8 @@
 										// LICENSE covers this Open WebUI fallback logo.
 										// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 										// https://docs.openwebui.com/license.
-										e.currentTarget.src = '/favicon.png';
+										if (!e.currentTarget.src.endsWith('/favicon.png'))
+											e.currentTarget.src = '/favicon.png';
 									}}
 								/>
 							{/if}

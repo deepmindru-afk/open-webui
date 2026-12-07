@@ -4,7 +4,7 @@ import uuid
 from typing import Optional
 
 from open_webui.models.notifications import emit_changes
-from open_webui.config import RAG_FILE_CONTENT_SEARCH_MAX_CHARS
+from open_webui.config import FILE_CONTENT_SEARCH_MAX_CHARS
 from open_webui.models.comments import delete_resource_comments
 from open_webui.internal.db import Base, JSONField, get_async_db_context
 from open_webui.models.access_grants import AccessGrantModel, AccessGrants
@@ -424,7 +424,7 @@ class KnowledgeTable:
                             # to avoid PostgreSQL "invalid memory alloc request
                             # size" on large extracted-content rows (#24670).
                             content_text = File.data['content'].as_string()
-                            content_text = func.substr(content_text, 1, RAG_FILE_CONTENT_SEARCH_MAX_CHARS)
+                            content_text = func.substr(content_text, 1, FILE_CONTENT_SEARCH_MAX_CHARS)
                             search_filter = or_(
                                 File.filename.ilike(f'%{q}%'),
                                 content_text.ilike(f'%{q}%'),
@@ -465,6 +465,9 @@ class KnowledgeTable:
                 result = await db.execute(stmt)
                 rows = result.all()
 
+                knowledge_ids = list({knowledge.id for _, _, knowledge in rows})
+                grants_map = await AccessGrants.get_grants_by_resources('knowledge', knowledge_ids, db=db)
+
                 items = []
                 for file, user, knowledge in rows:
                     items.append(
@@ -477,7 +480,13 @@ class KnowledgeTable:
                             created_at=file.created_at,
                             updated_at=file.updated_at,
                             user=(UserResponse(**UserModel.model_validate(user).model_dump()) if user else None),
-                            collection=(await self._to_knowledge_model(knowledge, db=db)).model_dump(),
+                            collection=(
+                                await self._to_knowledge_model(
+                                    knowledge,
+                                    access_grants=grants_map.get(knowledge.id, []),
+                                    db=db,
+                                )
+                            ).model_dump(),
                         )
                     )
 
@@ -584,7 +593,7 @@ class KnowledgeTable:
                             # to avoid PostgreSQL memory allocation failures on
                             # large content (#24670).
                             content_text = File.data['content'].as_string()
-                            content_text = func.substr(content_text, 1, RAG_FILE_CONTENT_SEARCH_MAX_CHARS)
+                            content_text = func.substr(content_text, 1, FILE_CONTENT_SEARCH_MAX_CHARS)
                             stmt = stmt.filter(
                                 or_(
                                     File.filename.ilike(f'%{query_key}%'),
@@ -678,6 +687,11 @@ class KnowledgeTable:
         except Exception as e:
             log.exception(e)
             return KnowledgeFileListResponse(items=[], total=0)
+
+    async def get_file_ids_by_id(self, knowledge_id: str, db: Optional[AsyncSession] = None) -> list[str]:
+        async with get_async_db_context(db) as db:
+            result = await db.execute(select(KnowledgeFile.file_id).filter_by(knowledge_id=knowledge_id))
+            return list(result.scalars().all())
 
     async def get_files_by_id(self, knowledge_id: str, db: Optional[AsyncSession] = None) -> list[FileModel]:
         try:

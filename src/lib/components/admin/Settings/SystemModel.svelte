@@ -38,10 +38,18 @@
 		...systemModelConfig,
 		SYSTEM_MODEL_PARAMS: configuredParams(systemModelConfig?.SYSTEM_MODEL_PARAMS)
 	};
+	let settingLabels: Record<string, string>;
 	$: settingLabels = {
 		SYSTEM_MODEL: $i18n.t('settings.admin.interface.localSystemModel.label'),
 		SYSTEM_MODEL_EXTERNAL: $i18n.t('settings.admin.interface.externalSystemModel.label'),
 		SYSTEM_MODEL_PARAMS: $i18n.t('settings.admin.interface.systemModelParameters.label'),
+		TITLE_GENERATION_MODEL: $i18n.t('settings.admin.interface.titleGenerationModel.label'),
+		FOLLOW_UP_GENERATION_MODEL: $i18n.t('settings.admin.interface.followUpGenerationModel.label'),
+		TAGS_GENERATION_MODEL: $i18n.t('settings.admin.interface.tagsGenerationModel.label'),
+		QUERY_GENERATION_MODEL: $i18n.t('settings.admin.interface.queryGenerationModel.label'),
+		AUTOCOMPLETE_GENERATION_MODEL: $i18n.t(
+			'settings.admin.interface.autocompleteGenerationModel.label'
+		),
 		ENABLE_TITLE_GENERATION: $i18n.t('settings.admin.interface.titleGeneration.label'),
 		TITLE_GENERATION_PROMPT_TEMPLATE: $i18n.t(
 			'settings.admin.interface.titleGenerationPrompt.label'
@@ -171,6 +179,31 @@
 	});
 </script>
 
+{#snippet taskModelField(key: string)}
+	<AdminSettingRow
+		label={settingLabels[key]}
+		description={$i18n.t('settings.admin.interface.taskModel.description')}
+		let:labelId
+	>
+		<SettingsSelect
+			id={`${labelId}-control`}
+			bind:value={systemModelConfig[key]}
+			placeholder={$i18n.t('Select a model')}
+			on:change={() => {
+				systemModelConfig[key] = normalizeModelSelection(systemModelConfig[key]);
+			}}
+		>
+			<option value="" selected>{$i18n.t('Default')}</option>
+			{#each modelOptions as model}
+				<option value={model.id} class="bg-base-100 dark:bg-base-700">
+					{model.name}
+					{model?.connection_type === 'local' ? `(${$i18n.t('Local')})` : ''}
+				</option>
+			{/each}
+		</SettingsSelect>
+	</AdminSettingRow>
+{/snippet}
+
 {#if models !== null && systemModelConfig}
 	<form
 		class="flex h-full flex-col justify-between text-sm"
@@ -178,7 +211,7 @@
 			updateHandler();
 		}}
 	>
-		<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pr-1.5">
+		<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pe-1.5">
 			<AdminSettingSection title={$i18n.t('Model')} first>
 				<div>
 					<div class="mb-2">
@@ -244,7 +277,7 @@
 
 					<div class="mt-2.5">
 						<button
-							class="flex w-full items-center justify-between gap-4 py-0.5 text-left"
+							class="flex w-full items-center justify-between gap-4 py-0.5 text-start"
 							type="button"
 							on:click={() => {
 								showTaskParameters = !showTaskParameters;
@@ -259,7 +292,7 @@
 						</button>
 
 						{#if showTaskParameters}
-							<div class="max-h-[24rem] overflow-y-auto pb-2 pr-1 scrollbar-hover">
+							<div class="max-h-[24rem] overflow-y-auto pb-2 pe-1 scrollbar-hover">
 								<AdvancedParams
 									admin={true}
 									custom={true}
@@ -283,6 +316,7 @@
 					/>
 				</AdminSettingRow>
 				{#if systemModelConfig.ENABLE_TITLE_GENERATION}
+					{@render taskModelField('TITLE_GENERATION_MODEL')}
 					<AdminSettingField
 						label={$i18n.t('settings.admin.interface.titleGenerationPrompt.label')}
 						description={$i18n.t('settings.admin.interface.titleGenerationPrompt.description')}
@@ -308,6 +342,7 @@
 					/>
 				</AdminSettingRow>
 				{#if systemModelConfig.ENABLE_FOLLOW_UP_GENERATION}
+					{@render taskModelField('FOLLOW_UP_GENERATION_MODEL')}
 					<AdminSettingField
 						label={$i18n.t('settings.admin.interface.followUpGenerationPrompt.label')}
 						description={$i18n.t('settings.admin.interface.followUpGenerationPrompt.description')}
@@ -333,6 +368,7 @@
 					/>
 				</AdminSettingRow>
 				{#if systemModelConfig.ENABLE_TAGS_GENERATION}
+					{@render taskModelField('TAGS_GENERATION_MODEL')}
 					<AdminSettingField
 						label={$i18n.t('settings.admin.interface.tagsGenerationPrompt.label')}
 						description={$i18n.t('settings.admin.interface.tagsGenerationPrompt.description')}
@@ -372,6 +408,7 @@
 						/>
 					</AdminSettingRow>
 				{/if}
+				{@render taskModelField('QUERY_GENERATION_MODEL')}
 				<AdminSettingField
 					label={$i18n.t('settings.admin.interface.queryGenerationPrompt.label')}
 					description={$i18n.t('settings.admin.interface.queryGenerationPrompt.description')}
@@ -397,6 +434,7 @@
 					/>
 				</AdminSettingRow>
 				{#if systemModelConfig.ENABLE_AUTOCOMPLETE_GENERATION}
+					{@render taskModelField('AUTOCOMPLETE_GENERATION_MODEL')}
 					<AdminSettingRow
 						label={$i18n.t('settings.admin.interface.autocompleteGenerationInputMaxLength.label')}
 						description={$i18n.t(

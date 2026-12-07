@@ -490,7 +490,8 @@
 		}
 	};
 
-	const getMenuItemMeta = (id) => {
+	// Reactive so labels re-render on language change: the template calls it untracked.
+	$: getMenuItemMeta = (id) => {
 		const items = {
 			notes: { label: $i18n.t('Notes'), href: '/notes', iconType: 'note' },
 			workspace: { label: $i18n.t('Workspace'), href: '/workspace', iconType: 'workspace' },
@@ -1068,7 +1069,8 @@
 	};
 
 	const resizeSidebarHandler = (endClientX: number) => {
-		const dx = endClientX - startClientX;
+		// In RTL the sidebar sits on the right, so dragging left widens it.
+		const dx = (endClientX - startClientX) * (document.documentElement.dir === 'rtl' ? -1 : 1);
 		const newSidebarWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + dx));
 
 		sidebarWidth.set(newSidebarWidth);
@@ -1079,7 +1081,8 @@
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
 
 		e.preventDefault();
-		const delta = e.key === 'ArrowLeft' ? -10 : 10;
+		const delta =
+			(e.key === 'ArrowLeft' ? -10 : 10) * (document.documentElement.dir === 'rtl' ? -1 : 1);
 		sidebarWidth.set(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, ($sidebarWidth ?? 245) + delta)));
 		localStorage.setItem('sidebarWidth', String($sidebarWidth));
 	};
@@ -1344,10 +1347,10 @@
 		<button
 			slot="trigger"
 			type="button"
-			class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] outline-hidden"
+			class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-start text-[0.8125rem] outline-hidden"
 		>
 			<Sidebar className="size-3.5" />
-			<span class="min-w-0 flex-1 truncate text-left">{$i18n.t('Sidebar')}</span>
+			<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Sidebar')}</span>
 			<ChevronRight className="size-3.5 shrink-0 text-base-400 rtl:rotate-180" />
 		</button>
 		{#each availableSections as section (section)}
@@ -1358,7 +1361,7 @@
 				aria-checked={shown}
 				on:click={() => toggleSection(section)}
 			>
-				<span class="flex-1 text-left">{sectionLabels[section]}</span>
+				<span class="flex-1 text-start">{sectionLabels[section]}</span>
 				{#if shown}<CheckIcon className="size-3! shrink-0" />{/if}
 			</button>
 		{/each}
@@ -1502,7 +1505,7 @@
 
 	{#if visible}
 		<div
-			class="fixed md:hidden z-40 top-0 right-0 left-0 bottom-0 bg-base-1000 w-full min-h-screen h-screen flex justify-center overflow-hidden overscroll-contain {progress >
+			class="fixed md:hidden z-40 top-0 end-0 start-0 bottom-0 bg-base-1000 w-full min-h-screen h-screen flex justify-center overflow-hidden overscroll-contain {progress >
 			0.02
 				? ''
 				: 'pointer-events-none'}"
@@ -1688,7 +1691,7 @@
 										/>
 
 										{#if $config?.features?.enable_user_status}
-											<div class="absolute -bottom-0.5 -right-0.5">
+											<div class="absolute -bottom-0.5 -end-0.5">
 												<span class="relative flex size-2.5">
 													<span
 														class="relative inline-flex size-2.5 rounded-full {true
@@ -1723,7 +1726,7 @@
 				? visible
 					? 'bg-base-50 dark:bg-base-950 z-50'
 					: 'bg-transparent z-0 pointer-events-none'
-				: `bg-base-50 dark:bg-base-950 z-50 ${$showSidebar ? '' : 'pointer-events-none'}`} shrink-0 text-base-700 dark:text-base-300 text-[0.8125rem] leading-5 fixed top-0 left-0 overflow-x-hidden
+				: `bg-base-50 dark:bg-base-950 z-50 ${$showSidebar ? '' : 'pointer-events-none'}`} shrink-0 text-base-700 dark:text-base-300 text-[0.8125rem] leading-5 fixed top-0 start-0 overflow-x-hidden
         "
 			style={$mobile
 				? `${panelStyle} --sidebar-width: ${mobileWidth}px;`
@@ -2118,9 +2121,10 @@
 																<button
 																	slot="trigger"
 																	type="button"
-																	class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] outline-hidden"
+																	class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-start text-[0.8125rem] outline-hidden"
 																>
-																	<span class="min-w-0 flex-1 truncate text-left">{menu.label}</span
+																	<span class="min-w-0 flex-1 truncate text-start"
+																		>{menu.label}</span
 																	>
 																	<span class="truncate text-base-500 dark:text-base-400"
 																		>{current.label}</span
@@ -2140,7 +2144,7 @@
 																				setFolderListView(menu.key, choice.value);
 																		}}
 																	>
-																		<span class="flex-1 text-left">{choice.label}</span>
+																		<span class="flex-1 text-start">{choice.label}</span>
 																		{#if choice.value === current.value}<CheckIcon
 																				className="size-3! shrink-0"
 																			/>{/if}
@@ -2340,9 +2344,10 @@
 																<button
 																	slot="trigger"
 																	type="button"
-																	class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] outline-hidden"
+																	class="flex h-[1.6875rem] w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-start text-[0.8125rem] outline-hidden"
 																>
-																	<span class="min-w-0 flex-1 truncate text-left">{menu.label}</span
+																	<span class="min-w-0 flex-1 truncate text-start"
+																		>{menu.label}</span
 																	>
 																	<span class="truncate text-base-500 dark:text-base-400"
 																		>{current?.label}</span
@@ -2365,7 +2370,7 @@
 																			}
 																		}}
 																	>
-																		<span class="flex-1 text-left">{choice.label}</span>
+																		<span class="flex-1 text-start">{choice.label}</span>
 																		{#if choice.value === current?.value}<CheckIcon
 																				className="size-3! shrink-0"
 																			/>{/if}
@@ -2457,7 +2462,7 @@
 														name={$i18n.t('Pinned')}
 													>
 														<div
-															class="ml-3 pl-1 mt-[0.0625rem] flex flex-col overflow-y-auto scrollbar-hidden border-s border-base-100 dark:border-base-900 text-base-700 dark:text-base-300"
+															class="ms-3 ps-1 mt-[0.0625rem] flex flex-col overflow-y-auto scrollbar-hidden border-s border-base-100 dark:border-base-900 text-base-700 dark:text-base-300"
 															role="list"
 														>
 															{#each $pinnedChats as chat, idx (`pinned-chat-${chat?.id ?? idx}`)}
@@ -2504,7 +2509,7 @@
 															<div role="listitem">
 																{#if idx === 0 || (idx > 0 && chat.time_range !== $chats[idx - 1].time_range)}
 																	<h3
-																		class="w-full pl-2.5 text-xs text-base-500 dark:text-base-500 font-normal {idx ===
+																		class="w-full ps-2.5 text-xs text-base-500 dark:text-base-500 font-normal {idx ===
 																		0
 																			? ''
 																			: 'pt-4'} pb-1"
@@ -2666,7 +2671,7 @@
 									type="button"
 									class=" flex items-center rounded-xl py-1.5 px-1.5 w-full hover:bg-base-100 dark:hover:bg-base-900 transition"
 								>
-									<div class=" self-center mr-3 relative flex-shrink-0">
+									<div class=" self-center me-3 relative flex-shrink-0">
 										<img
 											src={`${WEBUI_API_BASE_URL}/users/${$user?.id}/profile/image`}
 											class="size-5.5 object-cover rounded-full"
@@ -2675,7 +2680,7 @@
 										/>
 
 										{#if $config?.features?.enable_user_status}
-											<div class="absolute -bottom-0.5 -right-0.5">
+											<div class="absolute -bottom-0.5 -end-0.5">
 												<span class="relative flex size-2.5">
 													<span
 														class="relative inline-flex size-2.5 rounded-full {true
@@ -2697,7 +2702,7 @@
 
 		{#if !$mobile && visible}
 			<div
-				class="relative flex items-center justify-center group border-r border-base-50 dark:border-base-850/30 hover:border-base-200 dark:hover:border-base-800 transition z-20 bg-transparent p-0 appearance-none"
+				class="relative flex items-center justify-center group border-e border-base-50 dark:border-base-850/30 hover:border-base-200 dark:hover:border-base-800 transition z-20 bg-transparent p-0 appearance-none"
 				id="sidebar-resizer"
 				on:pointerdown={resizeStartHandler}
 				on:keydown={resizeKeyHandler}
@@ -2710,7 +2715,7 @@
 				aria-valuemax={MAX_WIDTH}
 			>
 				<div
-					class=" absolute -left-1.5 -right-1.5 -top-0 -bottom-0 z-20 cursor-col-resize bg-transparent"
+					class=" absolute -start-1.5 -end-1.5 -top-0 -bottom-0 z-20 cursor-col-resize bg-transparent"
 					style="touch-action: none;"
 				></div>
 			</div>

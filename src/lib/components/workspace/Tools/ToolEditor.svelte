@@ -421,7 +421,7 @@ class Tools:
 					/>
 				{/if}
 			</div>
-			<div class="flex shrink-0 items-center gap-1 pr-0.5">
+			<div class="flex shrink-0 items-center gap-1 pe-0.5">
 				{#if edit && id}<CommentsDropdown
 						bind:view={comments}
 						deepLink
@@ -469,7 +469,7 @@ class Tools:
 				</Tooltip>
 				{#if profileImageUrl && !selected}
 					<button
-						class="absolute -right-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
+						class="absolute -end-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
 						type="button"
 						aria-label={$i18n.t('Remove')}
 						on:click={() => (meta = { ...meta, profile_image_url: undefined })}
@@ -644,17 +644,10 @@ class Tools:
 		</div>
 
 		<div class="shrink-0 py-2 text-xs text-base-500">
-			<div class="flex items-center justify-between gap-3">
-				<Tooltip
-					className="min-w-0 flex-1"
-					content={warning}
-					allowHTML={false}
-					placement="top-start"
-				>
-					<div class="truncate">{warning}</div>
-				</Tooltip>
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+				<div class="min-w-[min(14rem,100%)] flex-1">{warning}</div>
 
-				<div class="ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-3">
+				<div class="ms-auto flex min-w-0 max-w-full shrink-0 items-center gap-3">
 					{#if selected}
 						{#if !comparison}
 							<button
@@ -709,7 +702,7 @@ class Tools:
 		<div class=" bg-yellow-500/20 text-yellow-700 dark:text-yellow-200 rounded-lg px-4 py-3">
 			<div>{$i18n.t('Please carefully review the following warnings:')}</div>
 
-			<ul class=" mt-1 list-disc pl-4 text-xs">
+			<ul class=" mt-1 list-disc ps-4 text-xs">
 				<li>
 					{$i18n.t('Tools have a function calling system that allows arbitrary code execution.')}
 				</li>

@@ -156,6 +156,7 @@ from open_webui.models.models import Models, normalize_model_tags
 from open_webui.models.groups import Groups, resolve_group_default_models
 from open_webui.models.users import Users
 from open_webui.routers import (
+    activity,
     apps,
     analytics,
     audio,
@@ -197,10 +198,9 @@ from open_webui.routers import (
     videos,
 )
 from open_webui.routers.retrieval import (
-    get_ef,
-    get_embedding_function,
-    get_reranking_function,
-    get_rf,
+    get_app_embedding_function,
+    load_embedding_model,
+    load_reranking_model,
 )
 from open_webui.socket.main import (
     MODELS,
@@ -242,7 +242,7 @@ from open_webui.utils.auth import (
     get_http_authorization_cred,
     get_license_data,
     get_verified_user,
-    is_valid_token,
+    get_token_user,
 )
 from open_webui.utils.chat import (
     register_temporary_chat_session,
@@ -290,6 +290,8 @@ from open_webui.utils.oauth import (
     apply_connection_oauth_options,
     decrypt_data,
     encrypt_data,
+    get_client_id_metadata_document,
+    get_oauth_client_info_with_client_id_metadata_document,
     get_oauth_client_info_with_dynamic_client_registration,
     get_oauth_client_info_with_static_credentials,
     recover_oauth_client_metadata,
@@ -689,7 +691,7 @@ async def initialize_runtime_config(app: FastAPI):
             auth_type = tool_server_connection.get('auth_type', 'none')
             oauth_client_info = (tool_server_connection.get('info') or {}).get('oauth_client_info', '')
 
-            if server_id and auth_type in ('oauth_2.1', 'oauth_2.1_static') and oauth_client_info:
+            if server_id and auth_type in ('oauth_2.1', 'oauth_2.1_static', 'oauth_2.1_cimd') and oauth_client_info:
                 try:
                     oauth_client_info = resolve_oauth_client_info(tool_server_connection)
                     oauth_client_info = await recover_oauth_client_metadata(tool_server_connection, oauth_client_info)
@@ -712,92 +714,17 @@ async def initialize_runtime_config(app: FastAPI):
                     )
 
     app.state.EMBEDDING_FUNCTION = None
-    app.state.RERANKING_FUNCTION = None
     app.state.ef = None
     app.state.rf = None
     app.state.YOUTUBE_LOADER_TRANSLATION = None
 
     try:
-        rag_config = await Config.get_many(
-            'rag.embedding_engine',
-            'rag.embedding_model',
-            'rag.enable_hybrid_search',
-            'rag.bypass_embedding_and_retrieval',
-            'rag.reranking_engine',
-            'rag.reranking_model',
-            'rag.external_reranker_url',
-            'rag.external_reranker_api_key',
-            'rag.external_reranker_timeout',
-        )
-        app.state.ef = get_ef(rag_config.get('rag.embedding_engine'), rag_config.get('rag.embedding_model'))
-        if rag_config.get('rag.enable_hybrid_search') and not rag_config.get('rag.bypass_embedding_and_retrieval'):
-            app.state.rf = get_rf(
-                rag_config.get('rag.reranking_engine'),
-                rag_config.get('rag.reranking_model'),
-                rag_config.get('rag.external_reranker_url'),
-                rag_config.get('rag.external_reranker_api_key'),
-                rag_config.get('rag.external_reranker_timeout'),
-            )
-        else:
-            app.state.rf = None
+        await load_reranking_model(app)
     except Exception as e:
         log.error(f'Error updating models: {e}')
-        app.state.rf = None
 
-    rag_config = await Config.get_many(
-        'rag.embedding_engine',
-        'rag.embedding_model',
-        'rag.openai.api_base_url',
-        'rag.ollama.base_url',
-        'rag.azure_openai.base_url',
-        'rag.openai.api_key',
-        'rag.ollama.api_key',
-        'rag.azure_openai.api_key',
-        'rag.embedding_batch_size',
-        'rag.azure_openai.api_version',
-        'rag.enable_async_embedding',
-        'rag.embedding_concurrent_requests',
-        'rag.reranking_engine',
-        'rag.reranking_model',
-        'rag.reranking_batch_size',
-    )
-    embedding_engine = rag_config.get('rag.embedding_engine')
-    app.state.EMBEDDING_FUNCTION = get_embedding_function(
-        embedding_engine,
-        rag_config.get('rag.embedding_model'),
-        embedding_function=app.state.ef,
-        url=(
-            rag_config.get('rag.openai.api_base_url')
-            if embedding_engine == 'openai'
-            else (
-                rag_config.get('rag.ollama.base_url')
-                if embedding_engine == 'ollama'
-                else rag_config.get('rag.azure_openai.base_url')
-            )
-        ),
-        key=(
-            rag_config.get('rag.openai.api_key')
-            if embedding_engine == 'openai'
-            else (
-                rag_config.get('rag.ollama.api_key')
-                if embedding_engine == 'ollama'
-                else rag_config.get('rag.azure_openai.api_key')
-            )
-        ),
-        embedding_batch_size=rag_config.get('rag.embedding_batch_size'),
-        azure_api_version=(
-            rag_config.get('rag.azure_openai.api_version') if embedding_engine == 'azure_openai' else None
-        ),
-        enable_async=rag_config.get('rag.enable_async_embedding'),
-        concurrent_requests=rag_config.get('rag.embedding_concurrent_requests'),
-    )
-
-    app.state.RERANKING_FUNCTION = get_reranking_function(
-        rag_config.get('rag.reranking_engine'),
-        rag_config.get('rag.reranking_model'),
-        reranking_function=app.state.rf,
-        reranking_batch_size=rag_config.get('rag.reranking_batch_size'),
-    )
+    await load_embedding_model(app)
+    app.state.EMBEDDING_FUNCTION = get_app_embedding_function(app)
 
 
 # Audio
@@ -877,6 +804,7 @@ app.include_router(mfa.router, prefix='/api/v1/auths/mfa', tags=['auths'])
 app.include_router(users.router, prefix='/api/v1/users', tags=['users'])
 
 
+app.include_router(activity.router, prefix='/api/v1/activity', tags=['activity'])
 app.include_router(apps.router, prefix='/api/v1/apps', tags=['apps'])
 app.include_router(channels.router, prefix='/api/v1/channels', tags=['channels'])
 app.include_router(chats.router, prefix='/api/v1/chats', tags=['chats'])
@@ -2451,8 +2379,7 @@ async def get_app_config(request: Request):
             )
         if data is not None and 'id' in data:
             try:
-                if await is_valid_token(data, request.app.state.redis):
-                    user = await Users.get_user_by_id(data['id'])
+                user = await get_token_user(data, request.app.state.redis)
             except HTTPException as e:
                 # A deleted or deactivated account gets the public config
                 if e.status_code != status.HTTP_401_UNAUTHORIZED:
@@ -2469,7 +2396,7 @@ async def get_app_config(request: Request):
         onboarding = not await Users.has_users()
 
     license_metadata = getattr(app.state, 'LICENSE_METADATA', None)
-    user_count = await Users.get_num_users() if license_metadata else None
+    user_count = await Users.get_num_users() if user is not None else None
     config = await Config.get_many(
         'oauth.enable',
         'oauth.auto_redirect',
@@ -2517,6 +2444,7 @@ async def get_app_config(request: Request):
         'onedrive.enable',
         'memories.enable',
         'subagents.enable',
+        'skills.lazy_loading.enable',
         'ui.default_models',
         'ui.default_pinned_models',
         'ui.default_interface_settings',
@@ -2640,6 +2568,7 @@ async def get_app_config(request: Request):
                     'enable_onedrive_integration': config.get('onedrive.enable'),
                     'enable_memories': config.get('memories.enable'),
                     'enable_subagents': config.get('subagents.enable'),
+                    'enable_skill_lazy_loading': config.get('skills.lazy_loading.enable'),
                     **(
                         {
                             'enable_onedrive_personal': ENABLE_ONEDRIVE_PERSONAL,
@@ -2718,7 +2647,7 @@ async def get_app_config(request: Request):
                     {
                         'active_entries': user_count,
                     }
-                    if user.role == 'admin' and user_count is not None
+                    if user.role == 'admin' and license_metadata
                     else {}
                 ),
             }
@@ -3011,6 +2940,10 @@ async def register_client(request, client_id: str) -> bool:
                 oauth_client_secret=oauth_client_secret,
                 oauth_scope=oauth_scope,
             )
+        elif auth_type == 'oauth_2.1_cimd':
+            oauth_client_info = await get_oauth_client_info_with_client_id_metadata_document(
+                request, client_id, server_url, oauth_scope=oauth_scope
+            )
         else:
             oauth_client_info = await get_oauth_client_info_with_dynamic_client_registration(
                 request,
@@ -3101,6 +3034,20 @@ async def oauth_client_authorize(
             )
 
     return await oauth_client_manager.handle_authorize(request, client_id=client_id, user_id=user.id)
+
+
+@app.get('/oauth/clients/{client_id}/metadata')
+async def oauth_client_metadata(client_id: str):
+    """The Client ID Metadata Document an authorization server fetches for a CIMD connector."""
+    if not ENABLE_TOOL_SERVERS:
+        raise HTTPException(status_code=403, detail='Tool servers are disabled')
+
+    client_info = await oauth_client_manager.get_client_info(client_id)
+    document = get_client_id_metadata_document(client_info) if client_info else None
+    if document is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+
+    return document
 
 
 @app.get('/oauth/clients/{client_id}/callback')

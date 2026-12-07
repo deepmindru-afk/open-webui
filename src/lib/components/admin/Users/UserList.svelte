@@ -317,7 +317,7 @@
 	</div>
 
 	<div class="scrollbar-hidden relative whitespace-nowrap overflow-x-auto max-w-full">
-		<table class="w-full text-sm text-left text-base-500 dark:text-base-400 table-auto max-w-full">
+		<table class="w-full text-sm text-start text-base-500 dark:text-base-400 table-auto max-w-full">
 			<!-- Buttons reset text-transform, so the sortable headers get uppercase too. -->
 			<thead
 				class="text-xs text-base-800 uppercase bg-transparent dark:text-base-200 [&_button]:uppercase"
@@ -406,9 +406,13 @@
 					</th>
 
 					<!-- Not sortable: counted per page from each user's memberships. -->
-					<th scope="col" class="px-2.5 py-1.5 font-normal select-none">{$i18n.t('Groups')}</th>
+					<th scope="col" class="px-2.5 py-1.5 font-normal text-start select-none"
+						>{$i18n.t('Groups')}</th
+					>
 					{#if $config?.features?.enable_teams}
-						<th scope="col" class="px-2.5 py-1.5 font-normal select-none">{$i18n.t('Teams')}</th>
+						<th scope="col" class="px-2.5 py-1.5 font-normal text-start select-none"
+							>{$i18n.t('Teams')}</th
+						>
 					{/if}
 
 					<th
@@ -466,7 +470,7 @@
 						</button>
 					</th>
 
-					<th scope="col" class="px-2.5 py-1.5 font-normal text-right"
+					<th scope="col" class="px-2.5 py-1.5 font-normal text-end"
 						><span class="sr-only">{$i18n.t('Actions')}</span></th
 					>
 				</tr>
@@ -485,7 +489,8 @@
 											// LICENSE covers this Open WebUI fallback logo.
 											// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 											// https://docs.openwebui.com/license.
-											e.currentTarget.src = '/favicon.png';
+											if (!e.currentTarget.src.endsWith('/favicon.png'))
+												e.currentTarget.src = '/favicon.png';
 										}}
 									/>
 								</ProfilePreview>
@@ -506,7 +511,7 @@
 						</td>
 						<td class="px-3 py-1.5 min-w-[5rem] w-20">
 							<button
-								class="-ml-1.25 inline-flex items-center rounded-xs px-1.25 py-px text-xs font-normal leading-4 capitalize transition {roleClass(
+								class="-ms-1.25 inline-flex items-center rounded-xs px-1.25 py-px text-xs font-normal leading-4 capitalize transition {roleClass(
 									user.role
 								)}"
 								on:click={() => {
@@ -543,7 +548,7 @@
 								.format('LL')}
 						</td>
 
-						<td class="px-3 py-1.5 text-right">
+						<td class="px-3 py-1.5 text-end">
 							<div class="flex justify-end w-full">
 								<Dropdown closeOnSelect align="end">
 									<button
@@ -622,7 +627,7 @@
 		</table>
 	</div>
 
-	<div class=" text-base-500 text-xs mt-1.5 text-right">
+	<div class=" text-base-500 text-xs mt-1.5 text-end">
 		ⓘ {$i18n.t("Click on the user role button to change a user's role.")}
 	</div>
 

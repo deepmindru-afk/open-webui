@@ -111,8 +111,8 @@
 	const inputClass =
 		'bg-transparent outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700';
 	const selectClass =
-		'bg-transparent pr-5 outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700';
-	const oauthAuthTypes = ['oauth_2.1', 'oauth_2.1_static'];
+		'bg-transparent pe-5 outline-hidden placeholder:text-base-300 dark:placeholder:text-base-700';
+	const oauthAuthTypes = ['oauth_2.1', 'oauth_2.1_static', 'oauth_2.1_cimd'];
 	$: verifyLabel = oauthAuthTypes.includes(auth_type)
 		? $i18n.t('Check OAuth Discovery')
 		: $i18n.t('Verify Connection');
@@ -171,9 +171,11 @@
 			client_secret?: string;
 			oauth_server_url?: string;
 			oauth_scope?: string;
+			auth_type?: string;
 		} = {
 			url: url,
 			client_id: id,
+			auth_type,
 			...(oauthScope ? { oauth_scope: oauthScope } : {}),
 			...(auth_type === 'oauth_2.1_static'
 				? { client_secret: oauthClientSecret, oauth_server_url: oauthServerUrl }
@@ -189,6 +191,8 @@
 						"This server doesn't allow automatic registration. Enter your own Client ID and Client Secret."
 					)
 				);
+			} else if (auth_type === 'oauth_2.1_cimd') {
+				toast.error(`${err}`);
 			} else {
 				toast.error($i18n.t('Registration failed'));
 			}
@@ -353,7 +357,7 @@
 					name: name,
 					description: description,
 					...(profileImageUrl ? { profile_image_url: profileImageUrl } : {}),
-					...(type === 'mcp' && ['oauth_2.1', 'oauth_2.1_static'].includes(auth_type)
+					...(type === 'mcp' && oauthAuthTypes.includes(auth_type)
 						? {
 								...(oauthScope ? { oauth_scope: oauthScope } : {}),
 								oauth_resource_parameter: oauthResourceParameter
@@ -676,7 +680,7 @@
 								</Tooltip>
 								{#if profileImageUrl}
 									<button
-										class="absolute -right-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
+										class="absolute -end-1 -top-1 flex size-3.5 items-center justify-center rounded-full bg-base-0 text-base-500 shadow-sm hover:text-base-900 dark:bg-base-850 dark:text-base-400 dark:hover:text-base-0"
 										type="button"
 										aria-label={$i18n.t('Remove')}
 										on:click={() => (profileImageUrl = '')}
@@ -772,7 +776,7 @@
 										required
 									/>
 
-									<Tooltip content={verifyLabel} className="shrink-0 flex items-center mr-1">
+									<Tooltip content={verifyLabel} className="shrink-0 flex items-center me-1">
 										<button
 											class="self-center p-1 bg-transparent hover:bg-base-100 dark:hover:bg-base-850 rounded-lg transition"
 											on:click={() => {
@@ -888,6 +892,7 @@
 											{#if type === 'mcp'}
 												<option value="oauth_2.1">{$i18n.t('OAuth 2.1')}</option>
 												<option value="oauth_2.1_static">{$i18n.t('OAuth 2.1 (Static)')}</option>
+												<option value="oauth_2.1_cimd">{$i18n.t('OAuth 2.1 (CIMD)')}</option>
 											{/if}
 										</select>
 									</div>
@@ -916,6 +921,14 @@
 												class={`flex items-center text-xs self-center translate-y-[1px] text-base-500`}
 											>
 												{$i18n.t('Uses OAuth 2.1 Dynamic Client Registration')}
+											</div>
+										{:else if auth_type === 'oauth_2.1_cimd'}
+											<div
+												class={`flex items-center text-xs self-center translate-y-[1px] text-base-500`}
+											>
+												{$i18n.t(
+													'Uses OAuth 2.1 Client ID Metadata Documents (needs a public HTTPS WEBUI_URL)'
+												)}
 											</div>
 										{:else if auth_type === 'oauth_2.1_static'}
 											<div class="flex flex-col gap-1.5 w-full mt-0.5">

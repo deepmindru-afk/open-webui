@@ -52,6 +52,7 @@ from open_webui.utils.plugin import (
     load_tool_module_by_id,
     resolve_valves_schema_options,
     set_tool_module_in_cache,
+    sync_tool_sandbox_engine,
     upgrade_source,
 )
 from open_webui.utils.tools import connect_mcp_server, get_tool_servers
@@ -188,7 +189,7 @@ async def get_tools(
             auth_type = server.get('auth_type', 'none')
 
             session_token = None
-            if auth_type in ('oauth_2.1', 'oauth_2.1_static') and server_id:
+            if auth_type in ('oauth_2.1', 'oauth_2.1_static', 'oauth_2.1_cimd') and server_id:
                 splits = server_id.split(':')
                 server_id = splits[-1] if len(splits) > 1 else server_id
 
@@ -215,7 +216,7 @@ async def get_tools(
                             {
                                 'authenticated': session_token is not None,
                             }
-                            if auth_type in ('oauth_2.1', 'oauth_2.1_static')
+                            if auth_type in ('oauth_2.1', 'oauth_2.1_static', 'oauth_2.1_cimd')
                             else {}
                         ),
                         **get_system_oauth_status(auth_type),
@@ -594,6 +595,7 @@ async def create_new_tools(
             )
 
             form_data.content = upgrade_source(form_data.content)
+            await sync_tool_sandbox_engine(request)
             tool_module, frontmatter, source_module = await load_tool_module_by_id(
                 form_data.id, content=form_data.content
             )
@@ -731,6 +733,7 @@ async def _update_tool(request, id, form_data, user, db, version_id=None):
     try:
         if version_id is None:
             form_data.content = upgrade_source(form_data.content)
+        await sync_tool_sandbox_engine(request)
         tool_module, frontmatter, source_module = await load_tool_module_by_id(id, content=form_data.content)
         form_data.meta.manifest = frontmatter
         form_data.meta.has_user_valves = hasattr(tool_module, 'UserValves')

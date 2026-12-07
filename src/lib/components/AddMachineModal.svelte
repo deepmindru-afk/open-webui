@@ -96,7 +96,7 @@
 	const input =
 		'w-full min-w-0 bg-transparent py-0.5 text-sm text-base-900 outline-hidden placeholder:text-base-300 dark:text-base-100 dark:placeholder:text-base-700';
 	const select =
-		'min-w-0 bg-transparent pr-5 text-sm text-base-900 outline-hidden dark:text-base-100';
+		'min-w-0 bg-transparent pe-5 text-sm text-base-900 outline-hidden dark:text-base-100';
 	// Quiet text actions, matching the Delete and Back links.
 	const action =
 		'text-xs text-base-500 transition hover:text-base-800 hover:underline disabled:opacity-50 disabled:no-underline dark:text-base-400 dark:hover:text-base-200';
@@ -252,7 +252,7 @@
 			if (announce) toast.success($i18n.t('Server connection verified'));
 			return true;
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			toast.error(e instanceof Error ? e.message : String(e));
 			return false;
 		} finally {
 			busy = false;
@@ -289,7 +289,7 @@
 			await onSubmit(result);
 			show = false;
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			toast.error(e instanceof Error ? e.message : String(e));
 		} finally {
 			busy = false;
 		}

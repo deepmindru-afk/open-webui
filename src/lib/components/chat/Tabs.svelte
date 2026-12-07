@@ -261,7 +261,7 @@
 
 	let tabs = createTabsState();
 	const toPaneStyle = (rect: GroupRect, header = 0) =>
-		`position:absolute;left:${rect.left * 100}%;top:calc(100% * ${rect.top} + ${header}px * var(--app-text-scale, 1));width:${rect.width * 100}%;height:calc(100% * ${rect.height} - ${header}px * var(--app-text-scale, 1));`;
+		`position:absolute;inset-inline-start:${rect.left * 100}%;top:calc(100% * ${rect.top} + ${header}px * var(--app-text-scale, 1));width:${rect.width * 100}%;height:calc(100% * ${rect.height} - ${header}px * var(--app-text-scale, 1));`;
 	const focusGroup = (id: string, event?: Event) => {
 		// Tab clicks activate their own group.
 		if (event?.target instanceof Element && event.target.closest('[data-panel-tab]')) return;
@@ -1121,6 +1121,13 @@
 	};
 
 	type SplitDrop = GroupRect & { groupId: string; edge: SplitEdge | null };
+	// Drop edges are on screen; the layout is logical, so RTL swaps left and right.
+	const logicalEdge = (edge: SplitEdge): SplitEdge =>
+		document.documentElement.dir === 'rtl' && (edge === 'left' || edge === 'right')
+			? edge === 'left'
+				? 'right'
+				: 'left'
+			: edge;
 	let chatDropPreview: SplitDrop | null = null;
 	let draggedTabId = '';
 	let pendingTabDrop: (() => void) | null = null;
@@ -1172,7 +1179,13 @@
 		const edge = edges.sort((a, b) => a.distance - b.distance)[0]?.edge ?? null;
 		if (main && !edge) {
 			if (!$showTabs && isLargeScreen) return null;
-			if (internal || event.clientX < rect.right - rect.width * 0.3) return null;
+			if (
+				internal ||
+				(document.documentElement.dir === 'rtl'
+					? event.clientX > rect.left + rect.width * 0.3
+					: event.clientX < rect.right - rect.width * 0.3)
+			)
+				return null;
 			return {
 				groupId: tabs.activeGroupId,
 				edge: null,
@@ -1277,7 +1290,7 @@
 				);
 			}
 			tabs = bounds.edge
-				? splitTab(tabs, id, groupId, bounds.edge)
+				? splitTab(tabs, id, groupId, logicalEdge(bounds.edge))
 				: moveTabToGroup(tabs, id, groupId);
 			showTabs.set(true);
 		};
@@ -1304,7 +1317,12 @@
 		const split = resizingSplit;
 		const ratio =
 			split.direction === 'horizontal'
-				? ((event.clientX - rect.left) / rect.width - split.left) / split.width
+				? ((document.documentElement.dir === 'rtl'
+						? rect.right - event.clientX
+						: event.clientX - rect.left) /
+						rect.width -
+						split.left) /
+					split.width
 				: ((event.clientY - rect.top) / rect.height - split.top) / split.height;
 		tabs = { ...tabs, layout: resizeSplit(tabs.layout, split.id, ratio) };
 	};
@@ -1547,7 +1565,7 @@
 				from.insertBefore(item, nextSibling?.parentNode === from ? nextSibling : null);
 				if (touchTarget) {
 					tabs = touchTarget.edge
-						? splitTab(tabs, id, touchTarget.groupId, touchTarget.edge)
+						? splitTab(tabs, id, touchTarget.groupId, logicalEdge(touchTarget.edge))
 						: moveTabToGroup(tabs, id, touchTarget.groupId);
 				} else if (!isTabDropHandled && !cancelled) tabs = moveTab(tabs, id, order.indexOf(id));
 				const drop = pendingTabDrop;
@@ -2219,7 +2237,7 @@
 			>
 				{viewError}
 				<button
-					class="underline ml-2"
+					class="underline ms-2"
 					on:click={() => {
 						if (viewState.status === 'attachFailed')
 							void attachChatViewTo(viewState.chatId).catch(() => {});
@@ -2240,7 +2258,7 @@
 		{#if fullWidth && viewReady && !chatLoading}
 			<button
 				type="button"
-				class="absolute right-2 top-1 z-20 flex size-7 items-center justify-center rounded-lg text-base-500 hover:bg-base-50/40 dark:text-base-400 dark:hover:bg-base-800/40 disabled:opacity-30 pointer-events-auto"
+				class="absolute end-2 top-1 z-20 flex size-7 items-center justify-center rounded-lg text-base-500 hover:bg-base-50/40 dark:text-base-400 dark:hover:bg-base-800/40 disabled:opacity-30 pointer-events-auto"
 				aria-label={$i18n.t('Split screen')}
 				title={[
 					$i18n.t('Split screen'),
@@ -2278,9 +2296,9 @@
 				aria-valuenow={Math.round(divider.ratio * 100)}
 				class="absolute z-30 pointer-events-auto touch-none group {divider.direction ===
 				'horizontal'
-					? 'w-1 -translate-x-1/2 cursor-col-resize'
+					? 'w-1 -translate-x-1/2 rtl:translate-x-1/2 cursor-col-resize'
 					: 'h-1 -translate-y-1/2 cursor-row-resize'}"
-				style:left={`${(divider.left + (divider.direction === 'horizontal' ? divider.width * divider.ratio : 0)) * 100}%`}
+				style:inset-inline-start={`${(divider.left + (divider.direction === 'horizontal' ? divider.width * divider.ratio : 0)) * 100}%`}
 				style:top={`${(divider.top + (divider.direction === 'vertical' ? divider.height * divider.ratio : 0)) * 100}%`}
 				style:width={divider.direction === 'vertical' ? `${divider.width * 100}%` : undefined}
 				style:height={divider.direction === 'horizontal' ? `${divider.height * 100}%` : undefined}
@@ -2674,7 +2692,7 @@
 		class="flex h-9 items-center px-1.5 {fullWidth &&
 		layoutRects.groups[group.id]?.top === 0 &&
 		layoutRects.groups[group.id].left + layoutRects.groups[group.id].width > 0.999
-			? 'pr-10'
+			? 'pe-10'
 			: ''} gap-1 shrink-0 pointer-events-auto select-none col-start-1 row-start-1 min-w-0 z-10"
 	>
 		<div class="flex items-center gap-0.5 flex-1 min-w-0 py-0.5">

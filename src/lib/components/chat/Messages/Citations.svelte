@@ -210,7 +210,7 @@
 								// LICENSE covers this Open WebUI fallback logo.
 								// Do not alter, remove, obscure, or replace it except as LICENSE permits:
 								// https://docs.openwebui.com/license.
-								e.target.src = '/favicon.png';
+								if (!e.target.src.endsWith('/favicon.png')) e.target.src = '/favicon.png';
 							}}
 						/>
 					{/each}
@@ -253,7 +253,7 @@
 						{idx + 1}
 					</div>
 					<div
-						class="flex-1 truncate hover:text-base-1000 dark:text-base-0/60 dark:hover:text-base-0 transition text-left"
+						class="flex-1 truncate hover:text-base-1000 dark:text-base-0/60 dark:hover:text-base-0 transition text-start"
 					>
 						{decodeString(citation.source.name)}
 					</div>
