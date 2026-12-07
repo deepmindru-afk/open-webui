@@ -2056,7 +2056,11 @@
 	let seenTabIds = new Set<string>();
 	$: if ([...visibleTabIds].some((id) => !seenTabIds.has(id)))
 		seenTabIds = new Set([...seenTabIds, ...visibleTabIds]);
-	$: mainChatActive = fullWidth && visibleTabIds.has(mainChatTabId);
+	// Hiding the chat before its layout loads drops the input's focus.
+	$: mainChatActive =
+		fullWidth &&
+		(visibleTabIds.has(mainChatTabId) ||
+			(viewState.status === 'idle' && !isFolderSessionId(panelChatId)));
 	$: if (isMounted && viewReady && !chatLoading) {
 		const active = tabs.tabs.find((tab) => tab.id === tabs.activeId);
 		const main = active?.id === mainChatTabId || (active?.kind === 'chat' && isSavedChatId(chatId));
@@ -2070,7 +2074,8 @@
 							? `/c/${active.chatId}`
 							: active.href
 						: null;
-		if (href) {
+		// Settings keeps its own address while it is open over the page.
+		if (href && !get(page).state.settings) {
 			const url = new URL(href, location.origin);
 			if (active?.id === mainChatTabId && !isSavedChatId(chatId)) {
 				// delete() re-encodes the other parameters even when it removes nothing.
