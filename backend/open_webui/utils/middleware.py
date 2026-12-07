@@ -1739,7 +1739,9 @@ async def chat_image_generation_handler(request: Request, form_data: dict, extra
     user_message = get_last_user_message(message_list)
 
     prompt = user_message
-    message_images = get_images_from_messages(message_list)
+    message_images = get_images_from_messages(
+        [message for message in message_list if message.get('user_id', user.id) == user.id]
+    )
 
     # Limit to first 2 sets of images
     # We may want to change this in the future to allow more images
@@ -2114,7 +2116,58 @@ async def convert_url_images_to_base64(form_data, user=None):
     return form_data
 
 
-MESSAGE_REPLAY_KEYS = ('id', 'role', 'content', 'output', 'files', 'contextSummary', 'usage', 'model', 'meta')
+async def get_resolved_image_parts(parts: list, user: Optional[UserModel]) -> list:
+    """Resolve image parts with the user's access and drop the ones that stay a file link."""
+    message = {'content': parts}
+    await convert_url_images_to_base64({'messages': [message]}, user=user)
+    resolved_parts = []
+    for part in message['content']:
+        if isinstance(part, dict) and part.get('type') in ('image_url', 'input_image'):
+            image_url = part.get('image_url')
+            url = image_url.get('url') if isinstance(image_url, dict) else image_url
+            if not (isinstance(url, str) and url.startswith(('data:image/', 'http'))):
+                continue
+        resolved_parts.append(part)
+    return resolved_parts
+
+
+async def apply_message_user_access(messages: list[dict], user: UserModel) -> None:
+    """Strip user_id, resolve other users' images with their access and drop their files."""
+    other_messages = []
+    for message in messages:
+        message_user_id = message.pop('user_id', None)
+        if message_user_id != user.id:
+            other_messages.append((message, message_user_id))
+    if not other_messages:
+        return
+
+    message_user_ids = list({message_user_id for _, message_user_id in other_messages})
+    message_users = {
+        message_user.id: message_user for message_user in await Users.get_users_by_user_ids(message_user_ids)
+    }
+    for message, message_user_id in other_messages:
+        message_user = message_users.get(message_user_id)
+        message.pop('files', None)
+        if isinstance(message.get('content'), list):
+            message['content'] = await get_resolved_image_parts(message['content'], message_user) or ''
+        for item in message.get('output') or []:
+            if isinstance(item, dict) and isinstance(item.get('output'), list):
+                item['output'] = await get_resolved_image_parts(item['output'], message_user)
+
+
+MESSAGE_REPLAY_KEYS = (
+    'id',
+    'role',
+    'content',
+    'output',
+    'files',
+    'contextSummary',
+    'contextSummaryReplyId',
+    'usage',
+    'model',
+    'meta',
+    'user_id',
+)
 
 
 async def load_messages_from_db(
@@ -2255,7 +2308,16 @@ def process_messages_with_output(
                 continue
 
         clean_message = dict(message)
-        for key in ('id', 'output', 'model', 'contextSummary', 'context_summary', 'usage', 'meta'):
+        for key in (
+            'id',
+            'output',
+            'model',
+            'contextSummary',
+            'context_summary',
+            'contextSummaryReplyId',
+            'usage',
+            'meta',
+        ):
             clean_message.pop(key, None)
         processed.append(clean_message)
         processed.extend(speech)
@@ -2403,6 +2465,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                                 if f.get('url')
                             ],
                         ]
+
+            await apply_message_user_access(db_messages, user)
 
     if regeneration_prompt:
         form_data['messages'].append({'role': 'user', 'content': regeneration_prompt})
@@ -5170,13 +5234,20 @@ async def streaming_chat_response_handler(response, ctx):
                             )
                             return
 
+                        # item 0 can merge into or split from the stopped message
+                        snapshot = (
+                            continuing
+                            and response_data.get('output_index') == 0
+                            and prior_output
+                            and prior_output[-1].get('type') == 'message'
+                        )
                         response_data = get_response_data_with_full_output_index(response_data)
                         await flush_pending_delta_data()
                         await event_emitter(
                             {
-                                'type': 'chat:completion' if continuing else 'response:completion',
+                                'type': 'chat:completion' if snapshot else 'response:completion',
                                 'data': {'output': full_output()}
-                                if continuing
+                                if snapshot
                                 else get_response_completion_event_data(response_data),
                             }
                         )
@@ -5833,6 +5904,7 @@ async def streaming_chat_response_handler(response, ctx):
                                                 ]
 
                                         tag_output = None
+                                        tag_output_index = len(output) - 1
 
                                         if DETECT_REASONING_TAGS:
                                             if not any(
@@ -5885,11 +5957,22 @@ async def streaming_chat_response_handler(response, ctx):
 
                                         # the raw chunk still carries the tag text: resend the cleaned output instead
                                         if tag_output is not None:
-                                            await flush_pending_delta_data()
-                                            await event_emitter(
-                                                {'type': 'chat:completion', 'data': {'output': full_output()}}
-                                            )
-                                            stream_size = 0
+                                            # Channels publish whole messages; Continue would send one whole reply per item.
+                                            if continuing or (metadata.get('chat_id') or '').startswith('channel:'):
+                                                await flush_pending_delta_data()
+                                                await event_emitter(
+                                                    {'type': 'chat:completion', 'data': {'output': full_output()}}
+                                                )
+                                                stream_size = 0
+                                            else:
+                                                for output_index in range(tag_output_index, len(output)):
+                                                    await emit_response_completion_event(
+                                                        {
+                                                            'type': 'response.output_item.done',
+                                                            'output_index': output_index,
+                                                            'item': copy.deepcopy(output[output_index]),
+                                                        }
+                                                    )
                                             data = None
 
                                 if delta and data:
@@ -6086,10 +6169,9 @@ async def streaming_chat_response_handler(response, ctx):
 
                 async def emit_output():
                     await save_current_response_stream()
-                    # Channels publish whole messages; Continue can merge into the preceding item.
-                    snapshot = continuing or (metadata.get('chat_id') or '').startswith('channel:')
+                    start = output_start - 1 if is_message_continuation() else output_start
                     frontend_output = []
-                    for item in full_output() if snapshot else full_output()[output_start:]:
+                    for item in full_output()[start:]:
                         if item.get('type') == 'function_call_output':
                             # input_image parts are for the LLM only, via convert_output_to_messages
                             item = {
@@ -6100,16 +6182,7 @@ async def streaming_chat_response_handler(response, ctx):
                             }
                         frontend_output.append(item)
 
-                    if snapshot:
-                        await event_emitter(
-                            {
-                                'type': 'chat:completion',
-                                'data': {'output': frontend_output, 'flush': True},
-                            }
-                        )
-                        return
-
-                    for output_index, item in enumerate(frontend_output, start=output_start):
+                    for output_index, item in enumerate(frontend_output, start=start):
                         await event_emitter(
                             {
                                 'type': 'response:completion',
@@ -6902,6 +6975,8 @@ async def streaming_chat_response_handler(response, ctx):
                         metadata['message_id'],
                         {'output': failed_output},
                     )
+                elif chat_id.startswith('channel:'):
+                    await event_emitter({'type': 'chat:completion', 'data': {'output': full_output()}})
                 await clear_response_stream(request.app.state.redis, response_stream_run_id)
                 raise
 

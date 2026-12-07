@@ -54,6 +54,7 @@ from open_webui.runs import (
     stop_item_runs,
 )
 from open_webui.utils.access_control import has_permission, validate_access_grants
+from open_webui.utils.access_control.files import get_accessible_folder_files
 from open_webui.utils.access_control.folders import has_folder_move_access, has_folder_write_access
 from open_webui.utils.auth import bearer_security, get_admin_user, get_current_user, get_verified_user
 from open_webui.utils.chat_fork import build_fork_history
@@ -104,7 +105,7 @@ CHAT_CONFIG_KEYS = {
 }
 
 
-def overlay_response_streams(chat_data: dict, response_streams: list[dict]) -> dict:
+def apply_response_streams(chat_data: dict, response_streams: list[dict]) -> dict:
     if not response_streams:
         return chat_data
 
@@ -195,6 +196,12 @@ async def shared_chat_response(chat, user=None, db=None):
         data['variables'] = {}
         for key in ('params', 'tool_servers', 'tool_ids', 'filter_ids', 'variables'):
             data['chat'].pop(key, None)
+        if data['chat'].get('files'):
+            # The owner set these, but replies open them with the replier's access.
+            owner = await Users.get_user_by_id(chat.user_id, db=db)
+            data['chat']['files'] = (
+                await get_accessible_folder_files(data['chat']['files'], owner, db=db) if owner else []
+            )
     messages = list((data['chat'].get('history', {}).get('messages') or {}).values())
     messages.extend(data['chat'].get('messages') or [])
     authors = {}
@@ -1581,7 +1588,7 @@ async def get_chat_by_id(
         chat = await ensure_chat_selections(chat)
         data = await shared_chat_response(chat, user, db=db)
         data['write_access'] = await Chats.has_chat_access(id, user, db=db, permission='write', chat=chat)
-        data = overlay_response_streams(
+        data = apply_response_streams(
             data,
             await get_response_streams_by_chat_id(request.app.state.redis, id),
         )
