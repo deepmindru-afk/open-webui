@@ -250,11 +250,9 @@ class ChatMessageModel(BaseModel):
 class ChatMessageTable:
     @staticmethod
     def _apply_message_data(message: ChatMessage, data: dict, now: int) -> None:
-        """Overwrite only the columns the payload carries, keeping the message's author."""
+        """Overwrite only the columns the payload carries, keeping the message's author and creation time."""
         replacement = ChatMessageTable._build_message(message.id, message.chat_id, message.user_id, data, now)
-        kept = {'id', 'chat_id', 'user_id'}
-        if 'timestamp' not in data:
-            kept.add('created_at')
+        kept = {'id', 'chat_id', 'user_id', 'created_at'}
         for column in ChatMessage.__table__.columns:
             json_key = ChatMessageTable.DB_TO_JSON_KEY_MAP.get(column.key, column.key)
             # Usage may come under the legacy `info` key.
@@ -335,6 +333,15 @@ class ChatMessageTable:
                 self._apply_message_data(message, data, now)
             else:
                 message = self._build_message(composite_id, chat_id, user_id, data, now)
+                if message.parent_id is None:
+                    # Versions of the first message have no parent to order them, so their timestamps must differ.
+                    latest = await session.scalar(
+                        select(func.max(ChatMessage.created_at)).where(
+                            ChatMessage.chat_id == chat_id, ChatMessage.parent_id.is_(None)
+                        )
+                    )
+                    if latest is not None and message.created_at <= latest:
+                        message.created_at = latest + 1
                 session.add(message)
 
             if db is None:
@@ -345,10 +352,18 @@ class ChatMessageTable:
     def insert_messages(self, chat_id: str, messages: dict[str, dict], db: AsyncSession) -> None:
         """Add a new chat's messages in the caller's transaction."""
         now = int(time.time())
-        db.add_all(
+        rows = [
             self._build_message(f'{chat_id}-{message_id}', chat_id, message['user_id'], message, now)
             for message_id, message in messages.items()
-        )
+        ]
+        # Versions of the first message keep their listed order, so their timestamps must differ.
+        latest = None
+        for row in rows:
+            if row.parent_id is None:
+                if latest is not None and row.created_at <= latest:
+                    row.created_at = latest + 1
+                latest = row.created_at
+        db.add_all(rows)
 
     async def get_message_by_id(self, id: str, db: Optional[AsyncSession] = None) -> Optional[ChatMessageModel]:
         async with get_async_db_context(db) as db:
