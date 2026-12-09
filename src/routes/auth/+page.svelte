@@ -15,6 +15,8 @@
 	import { page } from '$app/stores';
 
 	import { getBackendConfig } from '$lib/apis';
+	import { getUserSettings } from '$lib/apis/users';
+	import { setAppFontFamily, setTextScale } from '$lib/utils/text-scale';
 	import {
 		ldapUserSignIn,
 		getSessionUser,
@@ -80,6 +82,15 @@
 				} catch (error) {
 					toast.error(String(error));
 					return;
+				}
+			}
+			if (sessionUser.token) {
+				try {
+					const userSettings = await getUserSettings(sessionUser.token);
+					setTextScale(userSettings?.ui?.textScale ?? 1);
+					setAppFontFamily(userSettings?.ui?.fontFamily ?? null);
+				} catch (error) {
+					console.error('Failed to load Interface settings:', error);
 				}
 			}
 			toast.success($i18n.t(`You're now logged in.`));
@@ -585,6 +596,36 @@
 											<span
 												>{$i18n.t('Continue with {{provider}}', {
 													provider: $config?.oauth?.providers?.oidc ?? 'SSO'
+												})}</span
+											>
+										</button>
+									{/if}
+									{#if $config?.oauth?.providers?.saml}
+										<button
+											class={secondaryButtonClass}
+											on:click={() => {
+												window.location.href = `${WEBUI_BASE_URL}/oauth/saml/login`;
+											}}
+										>
+											<svg
+												xmlns="http://www.w3.org/2000/svg"
+												fill="none"
+												viewBox="0 0 24 24"
+												stroke-width="1.5"
+												stroke="currentColor"
+												class="size-3.5 shrink-0"
+												aria-hidden="true"
+											>
+												<path
+													stroke-linecap="round"
+													stroke-linejoin="round"
+													d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z"
+												/>
+											</svg>
+
+											<span
+												>{$i18n.t('Continue with {{provider}}', {
+													provider: $config?.oauth?.providers?.saml ?? 'SSO'
 												})}</span
 											>
 										</button>

@@ -256,7 +256,7 @@
 		params: Record<string, any>;
 		history: typeof history;
 		chatFiles: any[];
-		temporary: boolean;
+		temporary?: boolean;
 		prompt: string;
 		files: any[];
 	} | null = null;
@@ -1203,7 +1203,11 @@
 		if (embeddedDraft) {
 			({ selectedModels, params, history, chatFiles, prompt, files } = embeddedDraft);
 			branchPointMessageId = history.currentId;
-			await temporaryChat.set(isTemporaryEnforced() || embeddedDraft.temporary);
+			temporaryChat.set(
+				isTemporaryEnforced() ||
+					(!!canUseTemporaryChats({ user: $user, config: $config }) &&
+						(embeddedDraft.temporary ?? !!$settings?.temporaryChatByDefault))
+			);
 		}
 
 		if (embeddedDraft?.controls) {
@@ -3474,9 +3478,9 @@
 				$config?.features?.enable_tool_servers ? (localStorage.selectedMachineId ?? null) : null
 			);
 		}
+		chatIdProp = '';
+		loadedChatIdProp = '';
 		if (preserveTabs) {
-			chatIdProp = '';
-			loadedChatIdProp = '';
 			chat = null;
 			serverContextUsage = null;
 		}
