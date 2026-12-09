@@ -52,6 +52,10 @@
 	let resolvedMaxHeight = maxHeight ?? DEFAULT_MAX_HEIGHT;
 	let lastContentHeight = 0;
 	let heightConstrained = false;
+	$: if (show) {
+		resolvedMaxHeight = effectiveMaxHeight;
+		if (contentEl) schedulePositionUpdate();
+	}
 
 	/** Svelte action: moves the node to document.body and keeps it positioned as it resizes */
 	function portal(node: HTMLElement) {
@@ -64,6 +68,9 @@
 			schedulePositionUpdate();
 		});
 		resizeObserver.observe(node);
+
+		const triggerResizeObserver = new ResizeObserver(positionContent);
+		if (triggerEl) triggerResizeObserver.observe(anchorElement ?? triggerEl);
 
 		// Items can render after the menu opens, e.g. an async list.
 		const mutationObserver = role === 'menu' ? new MutationObserver(markMenuItems) : null;
@@ -79,6 +86,7 @@
 		return {
 			destroy() {
 				resizeObserver.disconnect();
+				triggerResizeObserver.disconnect();
 				mutationObserver?.disconnect();
 				window.removeEventListener('click', handleOutsideInteraction, true);
 				window.removeEventListener('dragstart', handleOutsideInteraction, true);
@@ -258,6 +266,7 @@
 	}
 
 	function positionContent() {
+		if (!show) return;
 		if (visualViewportAware) {
 			positionContentVisualViewport();
 		} else {
