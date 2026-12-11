@@ -433,6 +433,10 @@ input[type='number'] {
 	text-align: start;
 }
 
+.ProseMirror a {
+	cursor: pointer;
+}
+
 p[dir='auto'] {
 	unicode-bidi: plaintext;
 }
@@ -460,6 +464,10 @@ html.high-contrast :is(input, textarea, [contenteditable='true'], .ProseMirror):
 /* base-600 is about 3.2:1 on the dark canvas; the light value already passes. */
 html.high-contrast.dark .ProseMirror p.is-editor-empty:first-child::before {
 	color: var(--color-base-500);
+}
+
+html.high-contrast .tiptap ul[data-type='taskList'] li[data-checked='true'] > div {
+	opacity: 1;
 }
 
 .tiptap ul[data-type='taskList'] {
