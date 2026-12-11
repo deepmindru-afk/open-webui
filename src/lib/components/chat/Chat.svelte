@@ -11,7 +11,7 @@
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
 
-	import { getContext, onDestroy, onMount, tick } from 'svelte';
+	import { getContext, onDestroy, onMount, setContext, tick } from 'svelte';
 	import { fade } from 'svelte/transition';
 	const i18n: Writable<i18nType> = getContext('i18n');
 	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
@@ -505,6 +505,14 @@
 
 	let imageGenerationEnabled = false;
 	let selectedImageModelId = '';
+
+	// An image opened in this chat comes back from the mask editor as a composer attachment to edit.
+	setContext('edit-image', (file: object) => {
+		files = [...files, file];
+		imageGenerationEnabled = true;
+		messageInput?.focus();
+	});
+
 	let videoGenerationEnabled = false;
 	let selectedVideoModelId = '';
 	let webSearchEnabled = false;
@@ -5803,8 +5811,9 @@
 							file.session_id = res.chat_id;
 					await chatId.set(res.chat_id);
 					if (!$temporaryChat && !embedded) {
-						// Carry the picks made on the new-chat page over to this chat
+						// Move the picks made on the new-chat page over to this chat, so the next new chat starts empty
 						saveDraft(getChatInputDraft(), res.chat_id, false);
+						sessionStorage.removeItem(getChatInputKey());
 						if (!initialPage)
 							window.history.replaceState(window.history.state, '', `/c/${res.chat_id}`);
 						await refreshChatList(localStorage.token);
@@ -6180,6 +6189,7 @@
 
 			if (!embedded) {
 				saveDraft(getChatInputDraft(), _chatId, false);
+				sessionStorage.removeItem(getChatInputKey());
 				if (!initialPage) window.history.replaceState(window.history.state, '', `/c/${_chatId}`);
 			}
 
