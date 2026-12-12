@@ -41,7 +41,7 @@ from open_webui.models.folders import Folders
 from open_webui.utils.access_control.folders import has_folder_write_access
 from open_webui.models.messages import MessageForm
 from open_webui.models.users import Users
-from open_webui.utils.auth import create_token
+from open_webui.utils.auth import create_token, is_verified_user
 from open_webui.utils.misc import parse_duration
 from open_webui.utils.models import get_all_models
 from open_webui.utils.recurrence import (
@@ -449,10 +449,10 @@ async def _execute_automation(
             await _record_run(request, automation.id, 'error', error='User not found')
             return
 
-        # Re-gate the rehydrated owner: a demoted/deactivated or de-permissioned owner must not run.
+        # Re-gate the rehydrated owner: an archived, demoted/deactivated or de-permissioned owner must not run.
         from open_webui.utils.access_control import has_permission
 
-        if user.role not in ('user', 'admin') or (
+        if not is_verified_user(user) or (
             user.role != 'admin'
             and not await has_permission(user.id, 'features.automations', await Config.get('user.permissions'))
         ):
@@ -469,8 +469,8 @@ async def _execute_automation(
         from open_webui.models.auths import Auths
 
         auth = await Auths.get_auth_by_id(user.id)
-        if auth is None or not auth.active:
-            raise ValueError('Automation owner is no longer active')
+        if auth is None:
+            raise ValueError('Automation owner no longer exists')
         token = create_token(
             data={'id': user.id, 'typ': 'automation', 'session_stamp': auth.session_stamp},
             expires_delta=expires_delta or timedelta(hours=1),

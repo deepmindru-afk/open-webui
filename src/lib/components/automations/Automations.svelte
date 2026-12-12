@@ -537,6 +537,15 @@
 					</div>
 				{/if}
 
+				<div class="sr-only" aria-live="polite" aria-atomic="true">
+					{#if (query || statusFilter !== 'all' || ownerFilter !== 'all' || selectedOwners.length) && automations !== null && !loading}
+						{(total ?? automations.length === 0)
+							? $i18n.t('No results found')
+							: (total ?? automations.length === 1)
+								? $i18n.t('1 item')
+								: $i18n.t('{{count}} items', { count: total ?? automations.length })}
+					{/if}
+				</div>
 				<label
 					class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 				>
@@ -777,7 +786,7 @@
 												class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												type="button"
 												data-focus-row={automation.id}
-												aria-label={$i18n.t('Automation Menu')}
+												aria-label={$i18n.t('More')}
 												on:click={(e) => {
 													e.preventDefault();
 													e.stopPropagation();

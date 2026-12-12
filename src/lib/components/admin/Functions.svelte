@@ -467,6 +467,15 @@
 					<div class=" self-center ms-1 me-3">
 						<Search className="size-3.5" />
 					</div>
+					<div class="sr-only" aria-live="polite" aria-atomic="true">
+						{#if query !== '' || selectedType !== ''}
+							{filteredItems.length === 0
+								? $i18n.t('No functions found')
+								: filteredItems.length === 1
+									? $i18n.t('1 item')
+									: $i18n.t('{{count}} items', { count: filteredItems.length })}
+						{/if}
+					</div>
 					<input
 						bind:this={searchInput}
 						class=" w-full text-sm pe-4 py-1 rounded-e-xl outline-hidden bg-transparent"
@@ -755,7 +764,7 @@
 												class="flex size-6 items-center justify-center rounded-lg text-base-400 transition dark:text-base-500"
 												type="button"
 												data-focus-row={func.id}
-												aria-label={$i18n.t('Function Menu')}
+												aria-label={$i18n.t('More')}
 												on:click={(e) => {
 													e.preventDefault();
 													e.stopPropagation();
