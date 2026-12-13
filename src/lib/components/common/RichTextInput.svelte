@@ -2,34 +2,17 @@
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 	import { toast } from 'svelte-sonner';
-	import { copyToClipboard } from '$lib/utils';
+	import { copyToClipboard, initMermaid, renderMermaidDiagram } from '$lib/utils';
 	import { equalEditorJSON } from '$lib/utils/editorJson';
 	import { mobile, voiceCall, skills, machineSkills } from '$lib/stores';
+	import { emptyTaskExtension } from '$lib/utils/marked/empty-task-extension';
+	import { taskListRenderer } from '$lib/utils/marked/task-list-renderer';
 
 	marked.use({
+		...emptyTaskExtension,
 		breaks: true,
 		gfm: true,
-		renderer: {
-			list(body, ordered, start) {
-				const isTaskList = body.includes('data-checked=');
-
-				if (isTaskList) {
-					return `<ul data-type="taskList">${body}</ul>`;
-				}
-
-				const type = ordered ? 'ol' : 'ul';
-				const startatt = ordered && start !== 1 ? ` start="${start}"` : '';
-				return `<${type}${startatt}>${body}</${type}>`;
-			},
-
-			listitem(text, task, checked) {
-				if (task) {
-					const checkedAttr = checked ? 'true' : 'false';
-					return `<li data-type="taskItem" data-checked="${checkedAttr}">${text}</li>`;
-				}
-				return `<li>${text}</li>`;
-			}
-		}
+		renderer: taskListRenderer
 	});
 
 	import TurndownService from 'turndown';
@@ -130,6 +113,42 @@
 		replacement: (content) => `<u>${content}</u>`
 	});
 
+	// Note nodes write Obsidian Markdown: callouts, $maths$, footnotes and ![embeds](/notes/...).
+	const dataType = (node: HTMLElement, type: string) => node.getAttribute?.('data-type') === type;
+	turndownService.addRule('callouts', {
+		filter: (node) => dataType(node, 'callout'),
+		replacement: (content, node: HTMLElement) => {
+			const collapsed = node.getAttribute('data-collapsed');
+			const fold = collapsed === 'true' ? '-' : collapsed === 'false' ? '+' : '';
+			const title = node.getAttribute('data-title');
+			const body = content.trim().replace(/^/gm, '> ');
+			return `\n> [!${node.getAttribute('data-callout') || 'note'}]${fold}${title ? ` ${title}` : ''}\n${body}\n\n`;
+		}
+	});
+	turndownService.addRule('mathInline', {
+		filter: (node) => dataType(node, 'math-inline'),
+		replacement: (_content, node: HTMLElement) => `$${node.getAttribute('data-latex') ?? ''}$`
+	});
+	turndownService.addRule('mathBlock', {
+		filter: (node) => dataType(node, 'math-block'),
+		replacement: (_content, node: HTMLElement) =>
+			`\n$$\n${node.getAttribute('data-latex') ?? ''}\n$$\n`
+	});
+	turndownService.addRule('footnoteReference', {
+		filter: (node) => dataType(node, 'footnote-reference'),
+		replacement: (_content, node: HTMLElement) => `[^${node.getAttribute('data-label')}]`
+	});
+	turndownService.addRule('footnoteDefinition', {
+		filter: (node) => dataType(node, 'footnote-definition'),
+		replacement: (content, node: HTMLElement) =>
+			`\n[^${node.getAttribute('data-label')}]: ${content.trim()}\n`
+	});
+	turndownService.addRule('noteEmbed', {
+		filter: (node) => dataType(node, 'note-embed'),
+		replacement: (content, node: HTMLElement) =>
+			`\n![${node.textContent ?? ''}](${node.getAttribute('data-href')})\n`
+	});
+
 	import { onMount, onDestroy, tick, getContext, getAllContexts } from 'svelte';
 	import { createEventDispatcher } from 'svelte';
 
@@ -199,6 +218,7 @@
 	import Italic from '@tiptap/extension-italic';
 	import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 
+	let mermaidInstance: any = null;
 	const CopyableCodeBlock = CodeBlockLowlight.extend({
 		addNodeView() {
 			return ({ node, editor, getPos }) => {
@@ -228,10 +248,41 @@
 					}
 				};
 				dom.append(button, pre);
+				// Mermaid blocks show their diagram under the source, as Obsidian's live preview does.
+				const preview = document.createElement('div');
+				preview.className = 'not-prose mt-2 flex justify-center overflow-x-auto';
+				preview.contentEditable = 'false';
+				let current = node;
+				let rendering = 0;
+				const renderPreview = async () => {
+					const run = ++rendering;
+					if (messageInput || current.attrs.language !== 'mermaid' || !current.textContent.trim()) {
+						preview.replaceChildren();
+						return;
+					}
+					try {
+						mermaidInstance ??= await initMermaid();
+						const svg = await renderMermaidDiagram(mermaidInstance, current.textContent);
+						if (run === rendering) preview.innerHTML = svg;
+					} catch {
+						if (run === rendering) preview.replaceChildren();
+					}
+				};
+				dom.append(preview);
+				renderPreview();
 				return {
 					dom,
 					contentDOM: contentDOM as HTMLElement,
-					stopEvent: (event) => button.contains(event.target as globalThis.Node)
+					update: (updated) => {
+						if (updated.type !== current.type || updated.attrs.language !== current.attrs.language)
+							return false;
+						const changed = updated.textContent !== current.textContent;
+						current = updated;
+						if (changed) renderPreview();
+						return true;
+					},
+					stopEvent: (event) => button.contains(event.target as globalThis.Node),
+					ignoreMutation: (mutation) => preview.contains(mutation.target)
 				};
 			};
 		}
@@ -437,6 +488,8 @@
 	export let largeTextAsFile = false;
 	export let insertPromptAsRichText = false;
 	export let floatingMenuPlacement = 'bottom-start';
+	/** The toolbar on an empty line; off, it shows only for a selection. */
+	export let floatingMenu = true;
 
 	// Avoid opening the mobile keyboard, stealing focus from the call overlay, or focusing an input that opts out.
 	$: suppressAutoFocus = messageInput && ($mobile || $voiceCall || !autofocus);
@@ -469,12 +522,13 @@
 						.replace(/<p><\/p>/g, '<br/>')
 						// Replace multiple spaces with non-breaking spaces
 						.replace(/ {2,}/g, (m) => m.replace(/ /g, '\u00a0'))
-						// Replace tabs with non-breaking spaces (preserve indentation)
-						.replace(/\t/g, '\u00a0\u00a0\u00a0\u00a0') // 1 tab = 4 spaces
+						// Hide tabs in a private-use character; turndown collapses them otherwise.
+						.replace(/\t/g, '\ue000')
 				)
 				.replace(/^ {2}$/gm, '')
 				// Convert non-breaking spaces back to regular spaces for markdown
-				.replace(/\u00a0/g, ' ');
+				.replace(/\u00a0/g, ' ')
+				.replace(/\ue000/g, '\t');
 		}
 	};
 
@@ -489,6 +543,9 @@
 		else
 			editor.commands.focus(Math.min(target.cursor_position ?? 0, editor.state.doc.content.size));
 	}
+	/** Markdown for editor HTML, as this input writes it, for content made outside the editor. */
+	export const htmlToMarkdown = (html: string) => turndownService.turndown(html);
+
 	export const flush = async () => {
 		await tick();
 		await provider?.flush();
@@ -573,6 +630,7 @@
 			const htmlContent = DOMPurify.sanitize(
 				marked
 					.parse(text, {
+						async: false,
 						breaks: true,
 						gfm: true
 					})
@@ -1104,34 +1162,42 @@
 									return view.hasFocus() && from !== to;
 								}
 							}),
-							MountedFloatingMenu.configure({
-								element: floatingMenuElement,
-								appendTo: formattingMenuContainer,
-								options: {
-									strategy: 'fixed',
-									placement: floatingMenuPlacement,
-									offset: 4
-								},
-								shouldShow: ({ editor, view, state, oldState }) => {
-									// safety check
-									if (!editor || !editor.view || editor.isDestroyed) {
-										return false;
-									}
-									const { selection } = state;
-									const { $anchor, empty } = selection;
-									const isRootDepth = $anchor.depth === 1;
-									const isEmptyTextBlock =
-										$anchor.parent.isTextblock &&
-										!$anchor.parent.type.spec.code &&
-										!$anchor.parent.textContent &&
-										$anchor.parent.childCount === 0;
+							...(floatingMenu
+								? [
+										MountedFloatingMenu.configure({
+											element: floatingMenuElement,
+											appendTo: formattingMenuContainer,
+											options: {
+												strategy: 'fixed',
+												placement: floatingMenuPlacement,
+												offset: 4
+											},
+											shouldShow: ({ editor, view, state, oldState }) => {
+												// safety check
+												if (!editor || !editor.view || editor.isDestroyed) {
+													return false;
+												}
+												const { selection } = state;
+												const { $anchor, empty } = selection;
+												const isRootDepth = $anchor.depth === 1;
+												const isEmptyTextBlock =
+													$anchor.parent.isTextblock &&
+													!$anchor.parent.type.spec.code &&
+													!$anchor.parent.textContent &&
+													$anchor.parent.childCount === 0;
 
-									// Only show on empty paragraphs at root depth
-									return (
-										view.hasFocus() && empty && isRootDepth && isEmptyTextBlock && editor.isEditable
-									);
-								}
-							})
+												// Only show on empty paragraphs at root depth
+												return (
+													view.hasFocus() &&
+													empty &&
+													isRootDepth &&
+													isEmptyTextBlock &&
+													editor.isEditable
+												);
+											}
+										})
+									]
+								: [])
 						]
 					: []),
 				...(collaboration && provider ? [provider.getEditorExtension()] : [])
@@ -1221,6 +1287,16 @@
 							const data = JSON.parse(textData);
 							if (data.type === 'chat' && data.id) {
 								// Swallow the drop — let the parent handler deal with it
+								return true;
+							}
+							// A note dragged from the notes list links to it where it lands.
+							if (data.type === 'note' && data.id) {
+								const noteLink = view.state.schema.nodes.noteLink;
+								const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+								if (noteLink && pos !== undefined && editable) {
+									event.preventDefault();
+									view.dispatch(view.state.tr.insert(pos, noteLink.create({ noteId: data.id })));
+								}
 								return true;
 							}
 						} catch (_) {

@@ -32,7 +32,14 @@ from open_webui.models.chats import Chats, chat_search_content_query, chat_searc
 from open_webui.models.config import Config
 from open_webui.models.groups import Groups
 from open_webui.models.messages import Message, Messages
-from open_webui.models.notes import NotePageConflict, Notes, get_content_files, get_page, matching_page
+from open_webui.models.notes import (
+    NotePageConflict,
+    Notes,
+    get_content_files,
+    get_content_links,
+    get_page,
+    matching_page,
+)
 from open_webui.models.users import UserModel, Users, UserSettings
 from open_webui.retrieval.utils import filter_source_metadata, get_app_reranking_function, get_content_from_url
 from open_webui.routers.images import (
@@ -1286,6 +1293,10 @@ async def view_note(
         for read_page in [page] if page else note.data['pages']:
             __request__.state.note_page_revisions[(user_id, note.id, read_page['id'])] = read_page.get('revision', 0)
 
+        # Links and backlinks let the model walk the note graph with this same tool.
+        groups = await Groups.get_groups_by_member_id(user_id, include_inherited=True)
+        filter = {'user_id': user_id, 'group_ids': [group.id for group in groups]}
+        backlinks = await Notes.get_backlinks(note.id, page['id'] if page else None, filter)
         return JSONCodec.dumps(
             {
                 'id': note.id,
@@ -1294,6 +1305,16 @@ async def view_note(
                 'page_id': page['id'] if page else None,
                 'page_title': page['title'] if page else None,
                 'pages': _note_pages(note.data),
+                'properties': (note.meta or {}).get('properties') or {},
+                'links': [
+                    {k: link[k] for k in ('target_note_id', 'target_page_id', 'target_block_id', 'kind')}
+                    for read_page in ([page] if page else note.data['pages'])
+                    for link in get_content_links(read_page['content'])
+                ],
+                'backlinks': [
+                    {k: link[k] for k in ('note_id', 'note_title', 'page_id', 'page_title', 'context')}
+                    for link in backlinks
+                ],
                 'updated_at': note.updated_at,
                 'created_at': note.created_at,
             },
@@ -1823,6 +1844,7 @@ async def delegate_task(
     title: str = '',
     context: str = '',
     file_ids: list[str] | None = None,
+    background: bool = True,
     model_id: str | None = None,
     __request__: Request = None,
     __user__: dict = None,
@@ -1839,8 +1861,10 @@ async def delegate_task(
     :param context: Relevant context, decisions, or file paths for the task
     :param file_ids: Attached file IDs the sub-agent needs. Use this for images or files;
         do not put file IDs only in context.
+    :param background: Return immediately; the report comes back to this chat by itself.
+        Set to false only when this reply cannot go on without the result
     :param model_id: ID of an available sub-agent model. Omit to use the current model
-    :return: The sub-agent's chat ID
+    :return: The sub-agent's result, or a dispatch handle when it runs in the background
     """
     if __request__ is None:
         return 'Error: request context not available.'
@@ -1854,6 +1878,7 @@ async def delegate_task(
         context,
         title=title,
         file_ids=file_ids,
+        background=background,
         model_id=model_id,
         request=__request__,
         user_data=__user__ or {},
@@ -4309,8 +4334,8 @@ async def _automation_action(action, metadata: dict, user_id: str, saved_tools: 
         )
         target = {'new_chat': False, 'chat_id': chat.id if chat else None}
     data = {**action.model_dump(exclude={'new_chat'}), 'model_id': model_id, 'target': target}
+    data['machine'] = {'server_id': metadata['machine_id']} if metadata.get('machine_id') else None
     if action.type == 'code':
-        data['machine'] = {'server_id': metadata['machine_id']} if metadata.get('machine_id') else None
         data['tools'] = await get_automation_tools(action.code, metadata.get('tools'), saved_tools)
     return data
 
@@ -4349,7 +4374,7 @@ class AutomationFields(BaseModel):
 
 
 async def manage_automation(
-    method: Literal['create', 'update', 'delete'],
+    method: Literal['view', 'create', 'update', 'delete'],
     id: str = None,
     automation: AutomationFields = None,
     __request__: Request = None,
@@ -4357,9 +4382,10 @@ async def manage_automation(
     __metadata__: dict = None,
 ) -> str:
     """
-    Create, update or delete an automation: what it does (action) and when it runs (triggers).
+    View, create, update or delete an automation: what it does (action) and when it runs (triggers).
+    view reads it, including its full prompt or code. Do this before update and edit from its text.
     Use create when the user asks to schedule, remind, repeat, watch or check back on something, instead of waiting or polling.
-    update changes only the fields given; is_active pauses or resumes it. In a run of an automation, omit id to update that automation, and use next_run_at to decide when it runs next.
+    update changes only the fields given; is_active pauses or resumes it. In a run of an automation, omit id to view or update that automation, and use next_run_at to decide when it runs next.
     delete removes it and all its run history.
 
     A prompt action asks the current model on every run. A code action checks something without a model and sends a prompt
@@ -4372,8 +4398,8 @@ async def manage_automation(
     - Every 30 minutes: "RRULE:FREQ=MINUTELY;INTERVAL=30"
     - Once at a specific time: "DTSTART:20250415T140000\nRRULE:FREQ=DAILY;COUNT=1"
 
-    :param method: create, update or delete
-    :param id: The automation's ID, for update and delete
+    :param method: view, create, update or delete
+    :param id: The automation's ID, for view, update and delete
     :param automation: Fields to set on create or update; create needs name and action
     :return: JSON with the automation, its next runs, and for new code its preview result
     """
@@ -4388,6 +4414,7 @@ async def manage_automation(
         from open_webui.models.users import Users
         from open_webui.routers.automations import check_automation_expiry, check_automation_limits
         from open_webui.utils.access_control.automations import has_automation_access
+        from open_webui.utils.auth import is_verified_user
         from open_webui.utils.timers import parse_timer_at
         from open_webui.utils.automations import (
             execute_automation_code,
@@ -4400,7 +4427,7 @@ async def manage_automation(
 
         user_id = __user__.get('id')
         user = await Users.get_user_by_id(user_id)
-        if not user:
+        if not is_verified_user(user):
             return JSONCodec.dumps({'error': 'User not found'})
         metadata = __metadata__ or {}
         automation = AutomationFields.model_validate(automation or {})
@@ -4409,13 +4436,29 @@ async def manage_automation(
 
         saved = None
         if method != 'create':
-            if method == 'update':
+            if method in ('view', 'update'):
                 id = id or metadata.get('automation_id')
             if not id:
                 return JSONCodec.dumps({'error': 'id is required outside a run of an automation'})
             saved = await Automations.get_by_id(id)
             if not saved:
                 return JSONCodec.dumps({'error': 'Automation not found'})
+            if method == 'view':
+                if not await has_automation_access(user, saved, 'read'):
+                    return JSONCodec.dumps({'error': 'Automation not found'})
+                return JSONCodec.dumps(
+                    {
+                        'id': saved.id,
+                        'name': saved.name,
+                        'folder_id': saved.folder_id,
+                        'triggers': [trigger for trigger in saved.data['triggers'] if trigger['type'] == 'schedule'],
+                        'action': {key: value for key, value in saved.data['action'].items() if key != 'tools'},
+                        'is_active': saved.is_active,
+                        'next_run_at': saved.next_run_at,
+                        'expires_at': saved.expires_at,
+                    },
+                    ensure_ascii=False,
+                )
             # Anyone it's shared with for editing may pause or resume it; everything else is the owner's.
             if saved.user_id != user_id and (
                 method == 'delete'
@@ -4718,19 +4761,24 @@ def _match_status(statuses: list[dict], value: str) -> str:
 
 async def _match_assignee(folder, value: str, user) -> str | None:
     from open_webui.utils.access_control.tasks import folder_user_ids
+    from open_webui.utils.auth import is_verified_user
 
     text = value.strip().lower()
     if text in ('', 'none', 'nobody', 'unassigned'):
         return None
     if text in ('me', 'myself'):
+        if not is_verified_user(user):
+            raise ValueError('You cannot be assigned to this task')
         return user.id
     writers = await folder_user_ids(folder, 'write')
     if writers is None:
-        result = await Users.get_users(filter={'query': value.strip(), 'archived': False}, limit=10)
+        result = await Users.get_users(
+            filter={'query': value.strip(), 'archived': False, 'roles': ['user', 'admin']}, limit=10
+        )
         candidates = result['users']
     else:
         candidates = await Users.get_users_by_user_ids(list(writers))
-    matches = [u for u in candidates if not u.archived_at and text in (u.name.lower(), (u.email or '').lower())]
+    matches = [u for u in candidates if is_verified_user(u) and text in (u.name.lower(), (u.email or '').lower())]
     if len(matches) != 1:
         raise ValueError(f'No single person named "{value}" can edit this folder')
     return matches[0].id
