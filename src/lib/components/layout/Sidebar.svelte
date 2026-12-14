@@ -26,6 +26,7 @@
 		onSocketRestored,
 		config,
 		machines,
+		canUseCanvas,
 		visiblePinnedModels,
 		visibleControls,
 		selectedFolder,
@@ -145,7 +146,11 @@
 	import PlusIcon from './Sidebar/icons/Plus.svelte';
 	import MobileSwipePanel from '../common/MobileSwipePanel.svelte';
 
-	const DEFAULT_PINNED_ITEMS = ['notes', 'workspace'];
+	const DEFAULT_PINNED_ITEMS = ['library', 'workspace'];
+	// Notes and Canvas became one Library item: a saved pin of either is a pin of Library.
+	const toLibrary = (items: string[]) => [
+		...new Set(items.map((id) => (id === 'notes' || id === 'canvas' ? 'library' : id)))
+	];
 	const SIDEBAR_SECTIONS = ['teams', 'models', 'notes', 'channels', 'folders', 'chats'];
 
 	let scrollTop = 0;
@@ -449,7 +454,7 @@
 	};
 
 	// New Chat and Search are always shown; a saved order without them puts them first.
-	$: savedPinnedItems = $settings?.pinnedMenuItems ?? DEFAULT_PINNED_ITEMS;
+	$: savedPinnedItems = toLibrary($settings?.pinnedMenuItems ?? DEFAULT_PINNED_ITEMS);
 	$: pinnedItems = [
 		...['newChat', 'search'].filter((id) => !savedPinnedItems.includes(id)),
 		...savedPinnedItems
@@ -457,10 +462,11 @@
 
 	$: isMenuItemVisible = (id) => {
 		switch (id) {
-			case 'notes':
+			case 'library':
 				return (
-					($config?.features?.enable_notes ?? false) &&
-					($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true))
+					(($config?.features?.enable_notes ?? false) &&
+						($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true))) ||
+					$canUseCanvas
 				);
 			case 'workspace':
 				return (
@@ -493,7 +499,7 @@
 	// Reactive so labels re-render on language change: the template calls it untracked.
 	$: getMenuItemMeta = (id) => {
 		const items = {
-			notes: { label: $i18n.t('Notes'), href: '/notes', iconType: 'note' },
+			library: { label: $i18n.t('Library'), href: '/library', iconType: 'library' },
 			workspace: { label: $i18n.t('Workspace'), href: '/workspace', iconType: 'workspace' },
 			automations: { label: $i18n.t('Automations'), href: '/automations', iconType: 'automations' },
 			calendar: { label: $i18n.t('Calendar'), href: '/calendar', iconType: 'calendar' },
@@ -1651,7 +1657,7 @@
 										<div
 											class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-xl transition group-hover:bg-base-100 dark:group-hover:bg-base-900"
 										>
-											{#if itemId === 'notes'}
+											{#if itemId === 'library'}
 												<NotesIcon className="size-3.75" strokeWidth="1.5" />
 											{:else if itemId === 'workspace'}
 												<WorkspaceIcon className="size-3.75" strokeWidth="1.5" />
@@ -1904,7 +1910,7 @@
 											aria-label={$i18n.t(meta.label)}
 										>
 											<div class="self-center flex size-4 shrink-0 items-center justify-center">
-												{#if itemId === 'notes'}
+												{#if itemId === 'library'}
 													<NotesIcon className="size-3.75" strokeWidth="1.5" />
 												{:else if itemId === 'workspace'}
 													<WorkspaceIcon className="size-3.75" strokeWidth="1.5" />

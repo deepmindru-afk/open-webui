@@ -25,6 +25,7 @@ from sqlalchemy import (
     Index,
     Text,
     and_,
+    case,
     cast,
     delete,
     func,
@@ -799,6 +800,10 @@ class NoteTable:
                         )
                     else:
                         property_value = Note.meta['properties'][key]['value'].as_string()
+                        if db.bind.dialect.name == 'sqlite':
+                            # SQLite's json_extract returns JSON true and false as 1 and 0.
+                            json_type = func.json_type(Note.meta['properties'][key], '$.value')
+                            property_value = case((json_type.in_(['true', 'false']), json_type), else_=property_value)
                         stmt = stmt.filter(property_value.ilike(f'%{value}%') if value else property_value.is_not(None))
                 if query_key:
                     # Split query into individual words and normalize each
@@ -830,6 +835,11 @@ class NoteTable:
 
                 if filter.get('folder_id'):
                     stmt = stmt.filter(Note.folder_id == filter['folder_id'])
+
+                if filter.get('start_timestamp'):
+                    stmt = stmt.filter(Note.updated_at >= filter['start_timestamp'])
+                if filter.get('end_timestamp'):
+                    stmt = stmt.filter(Note.updated_at <= filter['end_timestamp'])
 
                 view_option = filter.get('view_option')
                 if view_option == 'created':

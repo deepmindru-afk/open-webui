@@ -143,7 +143,7 @@
 		if (!contentEl) return 0;
 		const previousMaxHeight = contentEl.style.maxHeight;
 		contentEl.style.maxHeight = effectiveMaxHeight;
-		const height = Math.max(contentEl.scrollHeight || 0, contentEl.offsetHeight || 0);
+		const height = Math.max(contentEl.scrollHeight || 0, contentEl.getBoundingClientRect().height);
 		contentEl.style.maxHeight = previousMaxHeight;
 		return height;
 	}
@@ -178,6 +178,18 @@
 			openAbove = false;
 		}
 
+		const pane = (anchorElement ?? triggerEl)
+			.closest('[data-panel-group]')
+			?.getBoundingClientRect();
+		if (pane) {
+			const fitsAboveInPane = rect.top - Math.max(pane.top, 0) - sideOffset >= contentHeight;
+			const fitsBelowInPane =
+				Math.min(pane.bottom, window.innerHeight) - rect.bottom - sideOffset >= contentHeight;
+			if (openAbove ? !fitsAboveInPane && fitsBelowInPane : !fitsBelowInPane && fitsAboveInPane) {
+				openAbove = !openAbove;
+			}
+		}
+
 		if (openAbove) {
 			contentEl.style.bottom = `${window.innerHeight - rect.top + sideOffset}px`;
 			contentEl.style.top = 'auto';
@@ -197,8 +209,13 @@
 			parseFloat(getComputedStyle(contentEl).width) || 0
 		);
 
-		// `align` is logical: in RTL, start is the trigger's right edge.
-		if ((align === 'end') !== (document.documentElement.dir === 'rtl')) {
+		if (align === 'center') {
+			// Centered on the trigger, kept on screen.
+			const left = rect.left + rect.width / 2 - contentWidth / 2;
+			contentEl.style.left = `${Math.max(16, Math.min(left, window.innerWidth - contentWidth - 16))}px`;
+			contentEl.style.right = 'auto';
+		} else if ((align === 'end') !== (document.documentElement.dir === 'rtl')) {
+			// `align` is logical: in RTL, start is the trigger's right edge.
 			let right = window.innerWidth - rect.right;
 			// Shift if overflowing left edge
 			if (right + contentWidth > window.innerWidth) {
@@ -238,6 +255,19 @@
 			openAbove = true;
 		} else if (side === 'top' && spaceAbove < contentHeight && spaceBelow > spaceAbove) {
 			openAbove = false;
+		}
+
+		const pane = (anchorElement ?? triggerEl)
+			.closest('[data-panel-group]')
+			?.getBoundingClientRect();
+		if (pane) {
+			const fitsAboveInPane =
+				rect.top - Math.max(pane.top, viewport.top + pad) - sideOffset >= contentHeight;
+			const fitsBelowInPane =
+				Math.min(pane.bottom, viewportBottom - pad) - rect.bottom - sideOffset >= contentHeight;
+			if (openAbove ? !fitsAboveInPane && fitsBelowInPane : !fitsBelowInPane && fitsAboveInPane) {
+				openAbove = !openAbove;
+			}
 		}
 
 		const availableHeight = Math.max(0, openAbove ? spaceAbove : spaceBelow);

@@ -17,6 +17,7 @@ from typing import Any, Literal, Optional, Union
 from urllib.parse import quote, unquote
 
 from fastapi import HTTPException, Request
+from sqlalchemy import and_
 
 from open_webui.models.automations import AutomationSchedule
 from open_webui.utils.machines import is_machine_ref, machine_id_of, strip_machine_prefix
@@ -28,7 +29,7 @@ from open_webui.env import (
 from open_webui.events import EVENTS, publish_event
 from open_webui.models.channels import Channel, ChannelMember, Channels
 from open_webui.models.chat_messages import ChatMessages
-from open_webui.models.chats import Chats, chat_search_content_query, chat_search_terms
+from open_webui.models.chats import Chat, Chats, chat_search_content_query, chat_search_terms
 from open_webui.models.config import Config
 from open_webui.models.groups import Groups
 from open_webui.models.messages import Message, Messages
@@ -1174,6 +1175,10 @@ async def search_notes(
         user_id = __user__.get('id')
         user_group_ids = [group.id for group in await Groups.get_groups_by_member_id(user_id, include_inherited=True)]
 
+        # Convert timestamps to nanoseconds for comparison
+        start_ts = start_timestamp * 1_000_000_000 if start_timestamp else None
+        end_ts = end_timestamp * 1_000_000_000 if end_timestamp else None
+
         result = await Notes.search_notes(
             user_id=user_id,
             filter={
@@ -1181,23 +1186,15 @@ async def search_notes(
                 'user_id': user_id,
                 'group_ids': user_group_ids,
                 'permission': 'read',
+                'start_timestamp': start_ts,
+                'end_timestamp': end_ts,
             },
             skip=0,
-            limit=count * 3,  # Fetch more for filtering
+            limit=count,
         )
-
-        # Convert timestamps to nanoseconds for comparison
-        start_ts = start_timestamp * 1_000_000_000 if start_timestamp else None
-        end_ts = end_timestamp * 1_000_000_000 if end_timestamp else None
 
         notes = []
         for note in result.items:
-            # Apply date filters (updated_at is in nanoseconds)
-            if start_ts and note.updated_at < start_ts:
-                continue
-            if end_ts and note.updated_at > end_ts:
-                continue
-
             # Extract a snippet from the matching page.
             page = matching_page(note.data, query)
             content_snippet = ''
@@ -1239,9 +1236,6 @@ async def search_notes(
                 }
             )
 
-            if len(notes) >= count:
-                break
-
         return JSONCodec.dumps(notes, ensure_ascii=False)
     except Exception as e:
         log.exception(f'search_notes error: {e}')
@@ -1252,117 +1246,48 @@ def _note_pages(data: dict) -> list[dict]:
     return [{'id': page['id'], 'title': page['title'], 'parent_id': page.get('parent_id')} for page in data['pages']]
 
 
-async def view_note(
-    note_id: str,
-    page_id: Optional[str] = None,
-    __request__: Request = None,
-    __user__: dict = None,
-) -> str:
-    """
-    Get the full content of a note by its ID.
-
-    :param note_id: The ID of the note to retrieve
-    :param page_id: Page to read; omit to inspect the complete note and its page directory
-    :return: JSON with the note's id, title, and full markdown content
-    """
-    if __request__ is None:
-        return JSONCodec.dumps({'error': 'Request context not available'})
-
-    if not __user__:
-        return JSONCodec.dumps({'error': 'User context not available'})
-
-    try:
-        note = await Notes.get_note_by_id(note_id)
-
-        if not note:
-            return JSONCodec.dumps({'error': 'Note not found'})
-
-        # Check access permission
-        user_id = __user__.get('id')
-        if __user__.get('role') != 'admin' and not await has_note_access(user_id, note, 'read'):
-            return JSONCodec.dumps({'error': 'Access denied'})
-
-        try:
-            page = get_page(note.data, page_id or None) if page_id or len(note.data['pages']) == 1 else None
-        except NotePageConflict:
-            return JSONCodec.dumps({'error': 'Page not found', 'pages': _note_pages(note.data)}, ensure_ascii=False)
-        content = page['content'].get('md', '') if page else note.data['content'].get('md', '')
-        # Keep the version read by this tool run out of the model-facing interface.
-        if not hasattr(__request__.state, 'note_page_revisions'):
-            __request__.state.note_page_revisions = {}
-        for read_page in [page] if page else note.data['pages']:
-            __request__.state.note_page_revisions[(user_id, note.id, read_page['id'])] = read_page.get('revision', 0)
-
-        # Links and backlinks let the model walk the note graph with this same tool.
-        groups = await Groups.get_groups_by_member_id(user_id, include_inherited=True)
-        filter = {'user_id': user_id, 'group_ids': [group.id for group in groups]}
-        backlinks = await Notes.get_backlinks(note.id, page['id'] if page else None, filter)
-        return JSONCodec.dumps(
-            {
-                'id': note.id,
-                'title': note.title,
-                'content': content,
-                'page_id': page['id'] if page else None,
-                'page_title': page['title'] if page else None,
-                'pages': _note_pages(note.data),
-                'properties': (note.meta or {}).get('properties') or {},
-                'links': [
-                    {k: link[k] for k in ('target_note_id', 'target_page_id', 'target_block_id', 'kind')}
-                    for read_page in ([page] if page else note.data['pages'])
-                    for link in get_content_links(read_page['content'])
-                ],
-                'backlinks': [
-                    {k: link[k] for k in ('note_id', 'note_title', 'page_id', 'page_title', 'context')}
-                    for link in backlinks
-                ],
-                'updated_at': note.updated_at,
-                'created_at': note.created_at,
-            },
-            ensure_ascii=False,
-        )
-    except Exception as e:
-        log.exception(f'view_note error: {e}')
-        return JSONCodec.dumps({'error': str(e)})
-
-
 async def manage_note(
-    method: Literal['create', 'update'],
+    method: Literal['view', 'create', 'update'],
     note_id: Optional[str] = None,
     content: Optional[str] = None,
     operations: Optional[list[dict]] = None,
     title: Optional[str] = None,
     page_id: Optional[str] = None,
+    open: Optional[bool] = None,
     __request__: Request = None,
     __user__: dict = None,
+    __event_emitter__: callable = None,
 ) -> str:
     """
-    Create a note, or update one by replacing the whole markdown content, exact text, or character ranges.
+    View, create, or update a note.
 
+    view reads a note: its markdown content, pages, properties, links, and backlinks. Omit page_id to see the complete note and its page directory.
     create makes a new standalone private note from title and content, never a page inside an existing note.
-    update edits one existing page returned by view_note. Read the note with view_note before editing, and read again if it changes meanwhile.
+    update edits one existing page returned by view, replacing the whole markdown content, exact text, or character ranges. View the note before editing, and read again if it changes meanwhile.
     This tool cannot create, rename, or delete pages inside an existing note.
     Prefer "replace_text" when only part of the note changes. Supply either find or start/end, not both.
     find is non-empty, literal, and case-sensitive.
     Text matches are non-overlapping. Multiple matches require a 0-indexed occurrence or replace_all=true;
     otherwise nothing is changed and match offsets and context are returned.
     A "replace" operation must be the only operation in the request.
-    start and end are 0-indexed character offsets into the markdown content from view_note.
+    start and end are 0-indexed character offsets into the markdown content from view.
     end is exclusive.
     Offsets never shift as operations are applied.
     Ranges must not overlap.
     expected is optional. When set, the request is rejected if the range's current text does not match it.
     "replace_range" is a deprecated alias for the start/end form of "replace_text".
 
-    :param method: create or update
-    :param note_id: The ID of the note to update. Not for create.
+    :param method: view, create or update
+    :param note_id: The ID of the note to view or update. Not for create.
     :param content: The markdown content: the new note, or the whole note for a whole-note update
     :param operations: Optional note operations:
     - {"action": "replace", "content": "..."}
     - {"action": "replace_text", "start": 0, "end": 10, "content": "...", "expected": "..."}
     - {"action": "replace_text", "find": "old text", "content": "new text", "occurrence": 0, "replace_all": false}
     :param title: The new note's title, or a new note title on update (optional)
-    :param page_id: Existing page ID from view_note; required for notes with multiple pages. Not for create. Use the active page_id supplied in the request unless the user selects another page
-    :return: JSON with success status and updated note info
+    :param page_id: Existing page ID from view; required to update notes with multiple pages. Not for create. Use the active page_id supplied in the request unless the user selects another page
+    :param open: Open the note beside the chat. Create and update open it unless this is false; view opens it only when true
+    :return: JSON with the note, or success status and updated note info
     """
     if __request__ is None:
         return JSONCodec.dumps({'error': 'Request context not available'})
@@ -1374,6 +1299,56 @@ async def manage_note(
         from open_webui.models.notes import NoteForm, NoteUpdateForm
 
         user_id = __user__.get('id')
+        if method == 'view':
+            note = await Notes.get_note_by_id(note_id) if note_id else None
+            if not note:
+                return JSONCodec.dumps({'error': 'Note not found', 'code': 'not_found'})
+            if __user__.get('role') != 'admin' and not await has_note_access(user_id, note, 'read'):
+                return JSONCodec.dumps({'error': 'Access denied'})
+            if open and __event_emitter__:
+                await __event_emitter__({'type': 'chat:tab:open', 'data': {'href': f'/notes/{note.id}'}})
+
+            try:
+                page = get_page(note.data, page_id or None) if page_id or len(note.data['pages']) == 1 else None
+            except NotePageConflict:
+                return JSONCodec.dumps({'error': 'Page not found', 'pages': _note_pages(note.data)}, ensure_ascii=False)
+            content = page['content'].get('md', '') if page else note.data['content'].get('md', '')
+            # Keep the version read by this tool run out of the model-facing interface.
+            if not hasattr(__request__.state, 'note_page_revisions'):
+                __request__.state.note_page_revisions = {}
+            for read_page in [page] if page else note.data['pages']:
+                __request__.state.note_page_revisions[(user_id, note.id, read_page['id'])] = read_page.get(
+                    'revision', 0
+                )
+
+            # Links and backlinks let the model walk the note graph with this same tool.
+            groups = await Groups.get_groups_by_member_id(user_id, include_inherited=True)
+            filter = {'user_id': user_id, 'group_ids': [group.id for group in groups]}
+            backlinks = await Notes.get_backlinks(note.id, page['id'] if page else None, filter)
+            return JSONCodec.dumps(
+                {
+                    'id': note.id,
+                    'title': note.title,
+                    'content': content,
+                    'page_id': page['id'] if page else None,
+                    'page_title': page['title'] if page else None,
+                    'pages': _note_pages(note.data),
+                    'properties': (note.meta or {}).get('properties') or {},
+                    'links': [
+                        {k: link[k] for k in ('target_note_id', 'target_page_id', 'target_block_id', 'kind')}
+                        for read_page in ([page] if page else note.data['pages'])
+                        for link in get_content_links(read_page['content'])
+                    ],
+                    'backlinks': [
+                        {k: link[k] for k in ('note_id', 'note_title', 'page_id', 'page_title', 'context')}
+                        for link in backlinks
+                    ],
+                    'updated_at': note.updated_at,
+                    'created_at': note.created_at,
+                },
+                ensure_ascii=False,
+            )
+
         if method == 'create':
             if note_id or page_id:
                 return JSONCodec.dumps(
@@ -1392,6 +1367,8 @@ async def manage_note(
             new_note = await Notes.insert_new_note(user_id, form)
             if not new_note:
                 return JSONCodec.dumps({'error': 'Failed to create note'})
+            if open is not False and __event_emitter__:
+                await __event_emitter__({'type': 'chat:tab:open', 'data': {'href': f'/notes/{new_note.id}'}})
             return JSONCodec.dumps(
                 {'status': 'success', 'id': new_note.id, 'title': new_note.title, 'created_at': new_note.created_at},
                 ensure_ascii=False,
@@ -1400,7 +1377,7 @@ async def manage_note(
         if method != 'update':
             return JSONCodec.dumps(
                 {
-                    'error': 'method must be create or update; manage_note cannot create, rename, or delete pages',
+                    'error': 'method must be view, create or update; manage_note cannot create, rename, or delete pages',
                     'code': 'invalid_method',
                 }
             )
@@ -1431,10 +1408,10 @@ async def manage_note(
         read_revisions = getattr(__request__.state, 'note_page_revisions', {})
         read_key = (user_id, note.id, page_id)
         if read_key not in read_revisions:
-            return JSONCodec.dumps({'error': 'Read this page with view_note before editing', 'code': 'read_required'})
+            return JSONCodec.dumps({'error': 'View this page with manage_note before editing', 'code': 'read_required'})
         read_revision = read_revisions[read_key]
         if read_revision != page.get('revision', 0):
-            raise NotePageConflict('Page changed since you read it. Use view_note again before editing')
+            raise NotePageConflict('Page changed since you read it. View it again before editing')
         current_content = page['content'].get('md') or ''
         applied_operation_count = 0
         range_operations = []
@@ -1611,6 +1588,10 @@ async def manage_note(
         read_revisions[read_key] = get_page(updated_note.data, page_id).get('revision', 0)
         await close_changed_note_documents(note, updated_note)
         await _emit_note_updated(__request__, __user__, updated_note)
+        if open is not False and __event_emitter__:
+            await __event_emitter__(
+                {'type': 'chat:tab:open', 'data': {'href': f'/notes/{updated_note.id}?page={quote(page_id)}'}}
+            )
 
         return JSONCodec.dumps(
             {
@@ -1628,6 +1609,161 @@ async def manage_note(
         return JSONCodec.dumps({'error': str(e), 'code': 'page_conflict'})
     except Exception as e:
         log.exception(f'manage_note error: {e}')
+        return JSONCodec.dumps({'error': str(e), 'code': 'unexpected_error'})
+
+
+# Canvas tools
+
+
+async def search_canvases(
+    query: str = '',
+    count: int = 10,
+    __user__: dict = None,
+) -> str:
+    """
+    Find canvases (whiteboards of boxes, arrows and drawings) the user can open, by title or by the text on them.
+
+    :param query: Words to match in a canvas's title or text; empty lists the most recently changed
+    :param count: Maximum number of canvases to return (default: 10)
+    :return: JSON list of canvases with id, title and when they last changed
+    """
+    if not __user__:
+        return JSONCodec.dumps({'error': 'User context not available'})
+    try:
+        from open_webui.models.canvases import Canvases
+
+        user_id = __user__.get('id')
+        group_ids = [group.id for group in await Groups.get_groups_by_member_id(user_id, include_inherited=True)]
+        result = await Canvases.search_canvases(
+            user_id,
+            {'query': query, 'user_id': user_id, 'group_ids': group_ids, 'permission': 'read'},
+            limit=max(1, min(count, 50)),
+        )
+        return JSONCodec.dumps(
+            [
+                {
+                    'id': canvas.id,
+                    'title': canvas.title,
+                    'url': f'/canvases/{canvas.id}',
+                    'updated_at': canvas.updated_at,
+                }
+                for canvas in result.items
+            ],
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        log.exception(f'search_canvases error: {e}')
+        return JSONCodec.dumps({'error': str(e)})
+
+
+async def manage_canvas(
+    method: Literal['view', 'create', 'update', 'delete'],
+    id: Optional[str] = None,
+    title: Optional[str] = None,
+    operations: Optional[list[dict]] = None,
+    open: Optional[bool] = None,
+    __user__: dict = None,
+    __metadata__: dict = None,
+    __event_emitter__: callable = None,
+) -> str:
+    """
+    View, create, update or delete a canvas: a shared whiteboard of nodes (boxes, sticky notes, groups, ink) and edges (arrows) that people edit live.
+
+    view returns every node and edge, what people changed since you last viewed it in this chat (who, and each changed field), and the ids the user has selected, so "change this" means the selection. Drawings and lines are described by what they touch.
+    create makes a new private canvas from title and optional operations. update applies operations to an existing canvas. delete removes it.
+    Operations apply all or none, in order, and the result says what each one did. Ids are short strings; give your own (like "auth") to refer to them later in the same request.
+    - {"action": "mermaid", "source": "flowchart TD\n A[Client] --> B{Auth?}"}: a Mermaid flowchart (graph) or sequenceDiagram becomes editable nodes and edges, laid out for you. Prefer this for diagrams.
+    - {"action": "add_node", "node": {"id": "auth", "text": "Auth service", "shape": "rectangle", "color": "4"}}
+    - {"action": "add_edge", "edge": {"fromNode": "api", "toNode": "auth", "label": "token", "dashed": false}}
+    - {"action": "update", "id": "auth", "changes": {"color": "1", "text": "Auth (slow)"}}: a field set to null is removed
+    - {"action": "remove", "ids": ["auth"]}: removing a node removes its edges
+    - {"action": "clear"}
+    - {"action": "layout", "ids": ["auth", "db"], "direction": "TB"}: lay boxes out again automatically, top to bottom (TB) or left to right (LR); leave out ids for the whole canvas. Use this to tidy a canvas instead of setting x and y yourself.
+    Node fields: type (text, group, ref, point; default text; a point is an arrow's free end and needs x and y), text, shape (rectangle, ellipse, pill, diamond, hexagon, parallelogram, cylinder for data stores, speech, cloud, person, sticky, none), color ("1" red, "2" orange, "3" yellow, "4" green, "5" cyan, "6" purple), label (groups), ref ({"type": "task" | "note" | "chat" | "user", "id": ...} on type ref, shown with its live state).
+    Leave out x, y, width and height: nodes fit their text, and nodes without a place are laid out as soon as they are saved (refined to their text once the canvas is open). Give x and y only to place a node by other nodes; a node shown as laid_out is already being placed, so leave it, and use the layout action rather than moving nodes to tidy or space them.
+    Edge fields: fromNode, toNode, label, color, dashed, fromEnd and toEnd ("none" or "arrow"; toEnd defaults to an arrow), fromSide and toSide (top, right, bottom, left; chosen for you when left out).
+
+    :param method: view, create, update or delete
+    :param id: The canvas id from search_canvases or create. Not for create.
+    :param title: The canvas title: required for create, renames on update
+    :param operations: Element operations for create or update
+    :param open: Open the canvas beside the chat. Create and update open it unless this is false; view opens it only when true
+    :return: JSON with the canvas, or what was applied
+    """
+    if not __user__:
+        return JSONCodec.dumps({'error': 'User context not available'})
+    try:
+        from open_webui.models.canvases import CanvasForm, Canvases
+        from open_webui.utils.access_control.canvases import has_canvas_access
+        from open_webui.utils.canvases import CanvasOperationError, view_canvas, write_canvas
+
+        user = await Users.get_user_by_id(__user__.get('id'))
+        if not user:
+            return JSONCodec.dumps({'error': 'User not found'})
+
+        async def open_beside_chat(canvas_id: str):
+            if __event_emitter__:
+                await __event_emitter__({'type': 'chat:tab:open', 'data': {'href': f'/canvases/{canvas_id}'}})
+
+        if method == 'create':
+            if not title or not title.strip():
+                return JSONCodec.dumps({'error': 'title is required to create a canvas'})
+            canvas = await Canvases.insert_new_canvas(user.id, CanvasForm(title=title.strip()))
+            applied = []
+            if operations:
+                try:
+                    canvas, applied = await write_canvas(canvas.id, operations, user.id)
+                except CanvasOperationError as e:
+                    await Canvases.delete_canvas_by_id(canvas.id)
+                    return JSONCodec.dumps({'error': str(e), 'code': 'invalid_operation'})
+            if open is not False:
+                await open_beside_chat(canvas.id)
+            return JSONCodec.dumps(
+                {'status': 'success', 'id': canvas.id, 'title': canvas.title, 'applied': applied}, ensure_ascii=False
+            )
+
+        canvas = await Canvases.get_canvas_by_id(id) if id else None
+        if not canvas:
+            return JSONCodec.dumps({'error': 'Canvas not found', 'code': 'not_found'})
+        permission = 'read' if method == 'view' else 'write'
+        if user.role != 'admin' and not await has_canvas_access(user.id, canvas, permission):
+            return JSONCodec.dumps({'error': 'Access denied'})
+
+        if method == 'view':
+            if open:
+                await open_beside_chat(canvas.id)
+            view_key = (__metadata__ or {}).get('chat_id') or f'user:{user.id}'
+            return JSONCodec.dumps(await view_canvas(canvas, user, view_key), ensure_ascii=False)
+
+        if method == 'delete':
+            from open_webui.socket.main import close_canvas
+
+            if user.role != 'admin' and canvas.user_id != user.id:
+                return JSONCodec.dumps({'error': 'Only the owner can delete a canvas'})
+            await Canvases.delete_canvas_by_id(canvas.id)
+            await close_canvas(canvas.id)
+            return JSONCodec.dumps({'status': 'success', 'id': canvas.id})
+
+        if method == 'update':
+            if not operations and not title:
+                return JSONCodec.dumps({'error': 'Give operations or a new title'})
+            applied = []
+            if operations:
+                try:
+                    canvas, applied = await write_canvas(canvas.id, operations, user.id)
+                except CanvasOperationError as e:
+                    return JSONCodec.dumps({'error': str(e), 'code': 'invalid_operation'})
+            if title and title.strip():
+                canvas = await Canvases.update_canvas_by_id(canvas.id, title=title.strip())
+            if open is not False:
+                await open_beside_chat(canvas.id)
+            return JSONCodec.dumps(
+                {'status': 'success', 'id': canvas.id, 'title': canvas.title, 'applied': applied}, ensure_ascii=False
+            )
+
+        return JSONCodec.dumps({'error': 'method must be view, create, update or delete'})
+    except Exception as e:
+        log.exception(f'manage_canvas error: {e}')
         return JSONCodec.dumps({'error': str(e), 'code': 'unexpected_error'})
 
 
@@ -1699,25 +1835,25 @@ async def search_chats(
     try:
         user_id = __user__.get('id')
 
+        where = await get_chat_search_condition(UserModel(**__user__), getattr(__request__.state, 'metadata', None))
+        if start_timestamp:
+            where = and_(where, Chat.updated_at >= start_timestamp)
+        if end_timestamp:
+            where = and_(where, Chat.updated_at <= end_timestamp)
+
         chats = await Chats.get_chats_by_user_id_and_search_text(
             user_id=user_id,
             search_text=query,
             include_archived=False,
             skip=0,
             limit=count * 3,  # Fetch more for filtering
-            where=await get_chat_search_condition(UserModel(**__user__), getattr(__request__.state, 'metadata', None)),
+            where=where,
         )
 
         matched = []
         for chat in chats:
             # Skip the current chat to avoid showing it in search results
             if __chat_id__ and chat.id == __chat_id__:
-                continue
-
-            # Apply date filters (updated_at is in seconds)
-            if start_timestamp and chat.updated_at < start_timestamp:
-                continue
-            if end_timestamp and chat.updated_at > end_timestamp:
                 continue
 
             matched.append(chat)

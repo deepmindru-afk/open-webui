@@ -2,11 +2,12 @@
 	import { getContext, setContext, type ComponentType, type SvelteComponent } from 'svelte';
 	import { writable } from 'svelte/store';
 	import { goto } from '$app/navigation';
-	import { config, user, WEBUI_NAME } from '$lib/stores';
+	import { canUseCanvas, config, user, WEBUI_NAME } from '$lib/stores';
 	import { type PageContext } from '$lib/utils/page';
 	import { pageTabKey } from './tabs';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Workspace from '$lib/components/workspace/Workspace.svelte';
+	import Library from '$lib/components/library/Library.svelte';
 	import AutomationsLayout from '$lib/components/automations/AutomationsLayout.svelte';
 	import Playground from '$lib/components/playground/Playground.svelte';
 
@@ -16,6 +17,10 @@
 	$: visible.set(active);
 	export let onNavigate: (href: string, replace: boolean) => Promise<void>;
 	export let onTitleChange: (title: string) => void;
+	export let actions: import('svelte').Snippet | undefined = undefined;
+	export let titleEditor: import('svelte').Snippet | undefined = undefined;
+	let rename: (() => void) | undefined;
+	export const startRename = () => rename?.();
 	const i18n = getContext<any>('i18n');
 	const url = writable(new URL(href, location.origin));
 	$: url.set(new URL(href, location.origin));
@@ -35,6 +40,9 @@
 		active: visible,
 		goto: navigate,
 		beforeLeave,
+		setActions: (snippet) => (actions = snippet),
+		setTitleEditor: (snippet) => (titleEditor = snippet),
+		setRename: (handler) => (rename = handler),
 		setTitle: (title) => {
 			for (const brand of [$WEBUI_NAME, 'Open WebUI']) {
 				for (const separator of [' / ', ' · ']) {
@@ -65,10 +73,15 @@
 	const pages: Record<string, () => Promise<{ default: ComponentType<SvelteComponent<any>> }>> = {
 		'/channels/:id': () => import('$lib/components/channel/Channel.svelte'),
 		'/channels/:id/encrypted': () => import('$lib/components/channel/EncryptedChannel.svelte'),
-		'/notes': () => import('$lib/components/notes/NotesPage.svelte'),
+		'/notes': () => import('$lib/components/library/LibraryRedirect.svelte'),
+		'/library': () => import('$lib/components/library/LibraryRedirect.svelte'),
+		'/library/notes': () => import('$lib/components/notes/NotesPage.svelte'),
+		'/library/canvases': () => import('$lib/components/canvas/Canvases.svelte'),
 		'/notes/new': () => import('$lib/components/notes/CreateNote.svelte'),
 		'/notes/:id': () => import('$lib/components/notes/NoteEditor.svelte'),
 		'/tasks': () => import('$lib/components/tasks/MyTasks.svelte'),
+		'/canvases': () => import('$lib/components/library/LibraryRedirect.svelte'),
+		'/canvases/:id': () => import('$lib/components/canvas/CanvasEditor.svelte'),
 		'/tasks/:id': () => import('$lib/components/tasks/Task.svelte'),
 		'/automations': () => import('$lib/components/automations/Automations.svelte'),
 		'/automations/:id': () => import('$lib/components/automations/Automation.svelte'),
@@ -116,6 +129,11 @@
 		(parts[1] !== 'notes' ||
 			($config?.features?.enable_notes &&
 				($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true)))) &&
+		(parts[1] !== 'canvases' || $canUseCanvas) &&
+		(parts[1] !== 'library' ||
+			$canUseCanvas ||
+			($config?.features?.enable_notes &&
+				($user?.role === 'admin' || ($user?.permissions?.features?.notes ?? true)))) &&
 		(parts[1] !== 'tasks' ||
 			($config?.features?.enable_tasks &&
 				($config?.features?.enable_folders ?? true) &&
@@ -157,6 +175,8 @@
 <div class="h-full min-h-0 min-w-0 overflow-auto" data-file-drop-target on:click={followLink}>
 	{#if !allowed}
 		<div class="p-4 text-sm">{$i18n.t('You do not have permission to access this resource.')}</div>
+	{:else if parts[1] === 'library'}
+		<Library>{@render content()}</Library>
 	{:else if parts[1] === 'workspace'}
 		<Workspace>{@render content()}</Workspace>
 	{:else if parts[1] === 'automations'}

@@ -318,6 +318,10 @@ async def process_pending_internal_messages(
                 return
 
             messages = await ChatMessages.get_messages_map_by_chat_id(parent_chat_id, db=session) or {}
+            # A reply waiting on the user's answer or approval has no run; its resumed run picks these up when done.
+            current = messages.get(chat.current_message_id) or {}
+            if current.get('done') is not True and has_pending_tool_approval(current.get('output')):
+                return
             pending = [
                 message
                 for message in messages.values()
@@ -564,7 +568,6 @@ async def insert_internal_message(
         'childrenIds': [],
         'role': 'user',
         'content': content,
-        'model': run['model_id'],
         'meta': {'internal': True, **meta},
         'timestamp': int(time.time()),
     }
@@ -584,6 +587,8 @@ async def insert_internal_message(
             ]
             if replies:
                 message['parentId'] = max(replies, key=lambda reply: reply.get('timestamp', 0))['id']
+            # The reply keeps the model the user picked, so a router model routes this turn again.
+            message['model'] = (messages.get(message['parentId']) or {}).get('model') or run['model_id']
             if is_active:
                 message['meta']['status'] = 'pending'
             if message['parentId'] in messages:

@@ -35,6 +35,7 @@ from open_webui.env import (
     WEBSOCKET_SERVER_PING_INTERVAL,
     WEBSOCKET_SERVER_PING_TIMEOUT,
 )
+from open_webui.models.canvases import Canvases, CanvasModel
 from open_webui.models.channels import Channels
 from open_webui.models.chat_messages import ChatMessages
 from open_webui.models.chats import Chats
@@ -54,6 +55,7 @@ from open_webui.runs import (
     stop_item_runs,
 )
 from open_webui.utils.access_control import has_permission
+from open_webui.utils.access_control.canvases import has_canvas_access
 from open_webui.utils.access_control.files import has_access_to_note_files
 from open_webui.utils.access_control.notes import has_note_access
 from open_webui.utils.auth import get_verified_user_by_token
@@ -125,7 +127,6 @@ if WEBSOCKET_MANAGER == 'redis':
         serializer=JSONOnlyPacket,
         transports=(['websocket'] if ENABLE_WEBSOCKET_SUPPORT else ['polling']),
         allow_upgrades=ENABLE_WEBSOCKET_SUPPORT,
-        always_connect=True,
         client_manager=redis_manager,
         logger=WEBSOCKET_SERVER_LOGGING,
         ping_interval=WEBSOCKET_SERVER_PING_INTERVAL,
@@ -141,7 +142,6 @@ else:
         serializer=JSONOnlyPacket,
         transports=(['websocket'] if ENABLE_WEBSOCKET_SUPPORT else ['polling']),
         allow_upgrades=ENABLE_WEBSOCKET_SUPPORT,
-        always_connect=True,
         logger=WEBSOCKET_SERVER_LOGGING,
         ping_interval=WEBSOCKET_SERVER_PING_INTERVAL,
         ping_timeout=WEBSOCKET_SERVER_PING_TIMEOUT,
@@ -680,26 +680,30 @@ async def connect(sid, environ, auth):
         scope = (environ or {}).get('asgi.scope') or {}
         fastapi_app = scope.get('app')
         redis = getattr(getattr(fastapi_app, 'state', None), 'redis', None) or REDIS
-        user = await get_verified_user_by_token(auth['token'], redis)
+        # An error here would leave the client waiting for its connect answer forever.
+        try:
+            user = await get_verified_user_by_token(auth['token'], redis)
 
-        if user:
-            socket_user = {
-                **user.model_dump(
-                    exclude=[
-                        'profile_image_url',
-                        'profile_banner_image_url',
-                        'date_of_birth',
-                        'bio',
-                        'gender',
-                    ]
-                ),
-                'last_seen_at': int(time.time()),
-            }
-            await asyncio.to_thread(SESSION_POOL.update, {sid: socket_user})
-            await sio.save_session(sid, {'user': socket_user, 'token': auth['token']})
-            LOCAL_AUTHENTICATED_SIDS.add(sid)
-            await sio.enter_room(sid, f'user:{user.id}')
-            await join_user_channels(sid, user.id, user.role)
+            if user:
+                socket_user = {
+                    **user.model_dump(
+                        exclude=[
+                            'profile_image_url',
+                            'profile_banner_image_url',
+                            'date_of_birth',
+                            'bio',
+                            'gender',
+                        ]
+                    ),
+                    'last_seen_at': int(time.time()),
+                }
+                await asyncio.to_thread(SESSION_POOL.update, {sid: socket_user})
+                await sio.save_session(sid, {'user': socket_user, 'token': auth['token']})
+                LOCAL_AUTHENTICATED_SIDS.add(sid)
+                await sio.enter_room(sid, f'user:{user.id}')
+                await join_user_channels(sid, user.id, user.role)
+        except Exception:
+            log.exception('Socket connect failed for %s', sid)
 
 
 @sio.on('user-join')
@@ -1132,6 +1136,30 @@ async def close_changed_note_documents(previous, current):
                 await YDOC_MANAGER.clear_document(document_id)
 
 
+async def close_canvas(canvas_id: str):
+    """Close a deleted canvas's live document and room."""
+    document_id = f'canvas:{canvas_id}'
+    async with YDOC_MANAGER.lock(document_id):
+        await stop_item_runs(REDIS, document_id)
+        await sio.close_room(f'doc_{document_id}')
+        for sid in list(await YDOC_MANAGER.get_users(document_id)):
+            await YDOC_MANAGER.remove_user(document_id, sid)
+        await YDOC_MANAGER.clear_document(document_id)
+
+
+async def get_canvas_for_document(document_id: str, user: dict, permission: str) -> CanvasModel | None:
+    config = await Config.get_many('canvas.enable', 'user.permissions')
+    if not config.get('canvas.enable'):
+        return None
+    is_admin = user.get('role') == 'admin'
+    if not is_admin and not await has_permission(user['id'], 'features.canvas', config.get('user.permissions')):
+        return None
+    canvas = await Canvases.get_canvas_by_id(document_id.split(':')[1])
+    if canvas and (is_admin or await has_canvas_access(user['id'], canvas, permission)):
+        return canvas
+    return None
+
+
 def with_document_lock(handler):
     @wraps(handler)
     async def wrapped(sid, data):
@@ -1169,8 +1197,12 @@ async def ydoc_document_join(sid, data):
             if user.get('role') != 'admin' and not await has_note_access(user.get('id'), note, 'read'):
                 log.error(f'User {user.get("id")} does not have access to note {note_id}')
                 return
+        elif document_id.startswith('canvas:'):
+            canvas = await get_canvas_for_document(document_id, user, 'read')
+            if not canvas:
+                return
         else:
-            # Only notes have access checks, so no other document gets a room.
+            # Only notes and canvases have access checks, so no other document gets a room.
             return
 
         user_id = user['id']
@@ -1225,7 +1257,7 @@ async def ydoc_document_join(sid, data):
             {
                 'document_id': document_id,
                 'state': list(state_update),  # Convert bytes to list for JSON
-                'content': page['content'] if document_id.startswith('note:') else None,
+                'content': page['content'] if document_id.startswith('note:') else canvas.data,
             },
             room=sid,
         )
@@ -1296,6 +1328,17 @@ async def document_save_handler(document_id, data, user):
                 to=f'note:{note_id}',
             )
         return saved
+
+    if document_id.startswith('canvas:'):
+        canvas = await get_canvas_for_document(document_id, user, 'write')
+        if not canvas:
+            return None
+        content = data.get('content')
+        if not isinstance(content, dict):
+            return None
+        if all(content.get(key) == (canvas.data or {}).get(key) for key in ('nodes', 'edges', 'selection')):
+            return canvas
+        return await Canvases.update_canvas_by_id(canvas.id, data=content)
 
 
 @sio.on('ydoc:document:state')
@@ -1384,6 +1427,10 @@ async def yjs_document_update(sid, data):
                 ):
                     await sio.emit('error', {'message': 'Cannot attach files you cannot access'}, room=sid)
                     return
+        elif document_id.startswith('canvas:'):
+            if not await get_canvas_for_document(document_id, user, 'write'):
+                log.warning(f'User {user.get("id")} cannot write to {document_id}. Rejecting update.')
+                return
 
         update = data.get('update')  # List of bytes from frontend
 
@@ -1437,7 +1484,7 @@ async def yjs_document_update(sid, data):
                 # A waiting disconnect must see that this save has finished.
                 await cleanup_run(REDIS, run_id, document_id)
 
-        if document_id.startswith('note:') and data.get('data'):
+        if document_id.startswith(('note:', 'canvas:')) and data.get('data'):
             # Only drop the pending save when a new one takes its place.
             # Updates without a content snapshot (the resync a client sends
             # after rejoining a document) would otherwise cancel the pending
