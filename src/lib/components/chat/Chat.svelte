@@ -176,6 +176,7 @@
 	import Messages from '$lib/components/chat/Messages.svelte';
 	import Navbar from '$lib/components/chat/Navbar.svelte';
 	import ChatStatus from './ChatStatus.svelte';
+	import { createChatThreads } from './threads';
 	import Sparkles from '$lib/components/layout/Sidebar/icons/Sparkles.svelte';
 	import Tabs from './Tabs.svelte';
 	import EventConfirmDialog from '../common/ConfirmDialog.svelte';
@@ -4959,6 +4960,8 @@
 	// Renaming hides the menu, like the tab's close button.
 	$: chatMenu = showChatMenu && !editingTitle ? renderChatMenu : undefined;
 	$: chatStatus = showChatMenu && !$temporaryChat && !isShared ? renderChatStatus : undefined;
+	$: chatThreads = $chatId && !$temporaryChat && !isShared ? createChatThreads($chatId) : null;
+	let showChatStatus = false;
 	$: if (embedded && tabbed) tabActions = chatMenu;
 	// A temporary chat's Save takes the place Status has on a saved chat.
 	$: saveChat =
@@ -6614,6 +6617,9 @@
 		queuedCount={messageQueue.length}
 		todoCount={chatTodos.length}
 		onCompact={contextCompactionEnabled && !streaming ? handleManualCompact : undefined}
+		threads={$chatThreads ?? []}
+		onReload={chatThreads?.reload}
+		bind:show={showChatStatus}
 	/>
 {/snippet}
 
@@ -7017,6 +7023,8 @@
 										{onInsertToNote}
 										onOpenArtifacts={canOpenArtifacts ? openArtifacts : null}
 										onOpenPath={canOpenPath ? openPath : null}
+										threads={$chatThreads ?? []}
+										onOpenThreads={chatStatus ? () => (showChatStatus = true) : null}
 									/>
 								</div>
 							</div>
