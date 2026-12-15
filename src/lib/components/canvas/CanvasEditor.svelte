@@ -5,7 +5,7 @@
 	import { SvelteFlowProvider } from '@xyflow/svelte';
 
 	import { goto as gotoApp } from '$app/navigation';
-	import { WEBUI_NAME, mobile, showSidebar, user } from '$lib/stores';
+	import { WEBUI_NAME, mobile, showSidebar, socket, user } from '$lib/stores';
 	import { getPageContext } from '$lib/utils/page';
 	import {
 		deleteCanvasById,
@@ -26,7 +26,11 @@
 	import EllipsisHorizontal from '$lib/components/icons/EllipsisHorizontal.svelte';
 	import GarbageBin from '$lib/components/icons/GarbageBin.svelte';
 	import SidebarIcon from '$lib/components/icons/Sidebar.svelte';
+	import ChatParticipants from '$lib/components/common/ChatParticipants.svelte';
+	import CommentsDropdown from '$lib/components/comments/CommentsDropdown.svelte';
+	import type { CommentsRequest } from '$lib/components/comments/CommentsPanel.svelte';
 	import CanvasBoard from './CanvasBoard.svelte';
+	import type { CanvasPerson } from './session';
 
 	export let id: string;
 
@@ -40,6 +44,8 @@
 	let error: string | null = null;
 	let title = '';
 	let board: CanvasBoard;
+	let people: CanvasPerson[] = [];
+	let commentsView: CommentsRequest | null = null;
 	let importInput: HTMLInputElement;
 	let showAccessControlModal = false;
 	let showDeleteConfirm = false;
@@ -101,6 +107,20 @@
 		if (pageTab) goto(href);
 		else gotoApp(href);
 	};
+
+	// Someone changed who can open or edit this canvas, or the server refused an edit.
+	const onEvent = async (event: { data?: { type?: string; data?: { id?: string } } }) => {
+		if (event?.data?.type !== 'canvas:access:updated' || event.data.data?.id !== id) return;
+		try {
+			const { write_access } = await getCanvasById(localStorage.token, id);
+			if (canvas) canvas.write_access = write_access;
+		} catch (e) {
+			canvas = null;
+			error = `${e}`;
+		}
+	};
+	onMount(() => $socket?.on('events', onEvent));
+	onDestroy(() => $socket?.off('events', onEvent));
 
 	onMount(async () => {
 		try {
@@ -203,9 +223,7 @@
 					}}
 				/>
 
-				{#if !canvas.write_access}
-					<span class="shrink-0 text-xs text-base-500">{$i18n.t('Read only')}</span>
-				{/if}
+				{@render boardActions()}
 
 				{#if canShare}
 					<Tooltip content={$i18n.t('Share')}>
@@ -224,10 +242,20 @@
 			</div>
 		{/if}
 
-		<div class="min-h-0 flex-1">
-			<SvelteFlowProvider>
-				<CanvasBoard bind:this={board} {canvas} {open} />
-			</SvelteFlowProvider>
+		<div class="relative min-h-0 flex-1">
+			<!-- What someone may do is fixed when the board opens, so it opens again when that changes. -->
+			{#key canvas.write_access}
+				<SvelteFlowProvider>
+					<CanvasBoard bind:this={board} bind:people bind:commentsView {canvas} {open} />
+				</SvelteFlowProvider>
+			{/key}
+
+			<!-- A tab has no header of its own. -->
+			{#if pageTab}
+				<div class="absolute top-3 right-3 z-20 flex items-center gap-1">
+					{@render boardActions()}
+				</div>
+			{/if}
 		</div>
 	{:else if error}
 		<div class="p-4 text-sm text-base-500">{error}</div>
@@ -235,6 +263,30 @@
 		<div class="flex h-full items-center justify-center"><Spinner className="size-5" /></div>
 	{/if}
 </div>
+
+<!-- People first, then the buttons, so the buttons stay put as people come and go. -->
+{#snippet boardActions()}
+	{#if canvas}
+		{#if !canvas.write_access}
+			<span class="shrink-0 px-1 text-xs text-base-500">{$i18n.t('Read only')}</span>
+		{/if}
+		{#if people.length}
+			<div class="flex shrink-0 items-center px-1">
+				<ChatParticipants participants={people} mode="presence" avatarClass="size-5" />
+			</div>
+		{/if}
+		<CommentsDropdown
+			resource={{ resource_type: 'canvas', resource_id: canvas.id }}
+			bind:view={commentsView}
+			className={iconButton}
+			onLocate={(comment) => {
+				if (!board.showComment(comment)) return false;
+				commentsView = null;
+				return true;
+			}}
+		/>
+	{/if}
+{/snippet}
 
 {#snippet canvasMenu(buttonClass: string)}
 	{#if canvas}

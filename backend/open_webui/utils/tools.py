@@ -714,7 +714,7 @@ async def get_builtin_tools(
 ) -> dict[str, dict]:
     """
     Get built-in tools for native function calling.
-    Only returns tools when BOTH the global config is enabled AND the model capability allows it.
+    Note chats can still use permitted note tools when the model disables built-ins.
     """
     tools_dict = {}
     builtin_functions = []
@@ -767,6 +767,16 @@ async def get_builtin_tools(
 
     async def has_user_chat_permission(permission_key: str) -> bool:
         return await has_user_permission(f'chat.{permission_key}')
+
+    notes_allowed = (
+        (is_note_chat or is_builtin_tool_enabled('notes'))
+        and config.get('notes.enable')
+        and await has_user_permission('notes')
+    )
+    note_functions = [search_notes, manage_note] if notes_allowed else []
+    if is_note_chat and not get_model_capability('builtin_tools'):
+        # Keep the note editor functional without opting into any other built-ins.
+        return await _build_builtin_tools(request, extra_params, note_functions, config, model)
 
     gestures = (model.get('info', {}).get('meta', {}).get('voice_avatar') or {}).get('gestures', [])
     event_call = extra_params.get('__event_call__')
@@ -958,13 +968,7 @@ async def get_builtin_tools(
     if config.get('chat.programmatic_tool_calling.enable'):
         builtin_functions.append(run_program)
 
-    # Notes tools - search, view, create, and update user's notes
-    if (
-        (is_note_chat or is_builtin_tool_enabled('notes'))
-        and config.get('notes.enable')
-        and await has_user_permission('notes')
-    ):
-        builtin_functions.extend([search_notes, manage_note])
+    builtin_functions.extend(note_functions)
 
     # Canvas tools - find, read and draw on canvases
     if is_builtin_tool_enabled('canvas') and config.get('canvas.enable') and await has_user_permission('canvas'):
@@ -1044,12 +1048,29 @@ async def get_builtin_tools(
 
         builtin_functions = [func for func in builtin_functions if func.__name__ not in MUTATING_MEMORY_TOOLS]
 
+    tools_dict.update(
+        await _build_builtin_tools(request, extra_params, builtin_functions, config, model, chat_files, model_knowledge)
+    )
+    return tools_dict
+
+
+async def _build_builtin_tools(
+    request: Request,
+    extra_params: dict,
+    builtin_functions: list[Callable],
+    config: dict,
+    model: dict,
+    chat_files: list | None = None,
+    model_knowledge: list | None = None,
+) -> dict[str, dict]:
+    tools_dict = {}
+    user = extra_params.get('__user__', {})
     for func in dict.fromkeys(builtin_functions):
         callable = await get_async_tool_function_and_apply_extra_params(
             func,
             {
                 '__request__': request,
-                '__user__': extra_params.get('__user__', {}),
+                '__user__': user,
                 '__event_emitter__': extra_params.get('__event_emitter__'),
                 '__event_call__': extra_params.get('__event_call__'),
                 '__metadata__': extra_params.get('__metadata__'),
@@ -1719,6 +1740,10 @@ async def get_machines(request: Request):
     return machines
 
 
+# Machine tools whose session the user can watch in a tab beside the chat.
+MACHINE_TAB_TOOLS = {'manage_browser': 'browser', 'manage_terminal': 'terminal', 'manage_desktop': 'desktop'}
+
+
 async def get_machine_tools(
     request: Request,
     machine_id: str,
@@ -1833,6 +1858,9 @@ async def get_machine_tools(
     tools_dict = {}
     for spec in specs:
         function_name = spec['name']
+        # The user's own shells stay out of automation and sub-agent runs, which have run_command.
+        if function_name == 'manage_terminal' and (metadata.get('automation_id') or metadata.get('internal')):
+            continue
         tool_spec = clean_openai_tool_schema(
             get_builtin_tool_spec(display_file) if function_name == 'display_file' else spec
         )
@@ -1847,6 +1875,18 @@ async def get_machine_tools(
                 + '\n\nA command still running when the call returns keeps running, and its result starts your '
                 'next reply when it exits.'
             )
+        if function_name in MACHINE_TAB_TOOLS:
+            tool_spec['parameters']['properties']['open'] = {
+                'type': 'boolean',
+                'description': (
+                    'Show it in a tab beside the chat. '
+                    + (
+                        'Set it when the user asks to see the desktop.'
+                        if function_name == 'manage_desktop'
+                        else 'create shows it unless this is false; view and update show it only when true.'
+                    )
+                ),
+            }
 
         async def make_tool_function(fn_name, srv_data, hdrs, cks):
             async def tool_function(**kwargs):
@@ -1862,6 +1902,9 @@ async def get_machine_tools(
                 params = dict(kwargs)
                 if fn_name == 'display_file':
                     params.pop('page', None)
+                open_tab = params.pop('open', None) if fn_name in MACHINE_TAB_TOOLS else False
+                if open_tab is None:
+                    open_tab = params.get('method') == 'create'
                 path = params.get('path') or ''
                 if (
                     fn_name == 'read_file'
@@ -1913,6 +1956,25 @@ async def get_machine_tools(
                         'Still running. Its result starts your next reply when it exits. Do only other work, then '
                         'end this reply with one line on what is running. Do not poll it with get_process_status '
                         'or set a timer for it.'
+                    )
+                # A desktop is one per machine and its tools return a picture, so only an error is a dict.
+                session = process if isinstance(process, dict) else {}
+                emitter = extra_params.get('__event_emitter__')
+                if (
+                    open_tab
+                    and emitter
+                    and (session.get('session_id') or (fn_name == 'manage_desktop' and 'error' not in session))
+                ):
+                    await emitter(
+                        {
+                            'type': 'chat:tab:open',
+                            'data': {
+                                'kind': MACHINE_TAB_TOOLS[fn_name],
+                                'machine_id': machine_id,
+                                'session_id': session.get('session_id'),
+                                'url': session.get('url'),
+                            },
+                        }
                     )
                 return result
 

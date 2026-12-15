@@ -554,6 +554,18 @@
 				executePythonAsWorker(data.id, data.code, cb, data.files || []);
 				return;
 			}
+			if (type === 'canvas:screenshot') {
+				const board = document.querySelector(`[data-canvas-id="${CSS.escape(data.id)}"]`);
+				// Without a picture the server draws one. A page in the background lays nothing out.
+				if (document.visibilityState === 'visible' && board?.checkVisibility()) {
+					board.dispatchEvent(
+						new CustomEvent('screenshot', { detail: { ids: data.ids, answer: cb } })
+					);
+				} else {
+					cb(null);
+				}
+				return;
+			}
 		}
 
 		// Only these events act below. Stream chunks return here, before the

@@ -11,7 +11,7 @@
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
 
-	import { getContext, onDestroy, onMount, setContext, tick } from 'svelte';
+	import { getContext, onDestroy, onMount, tick } from 'svelte';
 	import { fade } from 'svelte/transition';
 	const i18n: Writable<i18nType> = getContext('i18n');
 	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
@@ -246,7 +246,12 @@
 		temporary: temporaryChat,
 		audioQueue,
 		submitPrompt: (prompt) => submitHandler(prompt),
-		getCurrentDirectory: (machineId) => tabs?.getCurrentDirectory(machineId)
+		getCurrentDirectory: (machineId) => tabs?.getCurrentDirectory(machineId),
+		editImage: (file) => {
+			files = [...files, file];
+			imageGenerationEnabled = true;
+			messageInput?.focus();
+		}
 	});
 	export let embeddedTitle = '';
 	export let embeddedChats = [];
@@ -510,13 +515,6 @@
 
 	let imageGenerationEnabled = false;
 	let selectedImageModelId = '';
-
-	// An image opened in this chat comes back from the mask editor as a composer attachment to edit.
-	setContext('edit-image', (file: object) => {
-		files = [...files, file];
-		imageGenerationEnabled = true;
-		messageInput?.focus();
-	});
 
 	let videoGenerationEnabled = false;
 	let selectedVideoModelId = '';
@@ -2307,6 +2305,14 @@
 					// A side tab needs room beside the chat; narrow screens keep the chat in view.
 					if (!$mobile && typeof data?.href === 'string')
 						tabs?.openPageTab({ href: data.href, label: '', inSplit: true });
+					else if (!$mobile && data?.machine_id)
+						(tabs ?? appLayout)?.openSessionTab?.({
+							kind: data.kind,
+							machineId: data.machine_id,
+							sessionId: data.session_id ?? undefined,
+							url: data.url ?? undefined,
+							chatId: event.chat_id
+						});
 				} else if (type === 'chat:message:todos') {
 					chatTodos = data.todos;
 				} else if (type === 'chat:message:embeds' || type === 'embeds') {
@@ -5292,7 +5298,7 @@
 		// up the chat, which can take several round trips (e.g. a folder's working directory).
 		if (
 			!openingFolderTab &&
-			files.some((file) => file.status === 'pending' && file.file instanceof File)
+			files.some((file) => file.status === 'pending' && file.upload instanceof File)
 		) {
 			const currentHistory = history;
 			processing = 'uploading';
@@ -6417,7 +6423,7 @@
 		files: files
 			.filter(
 				(file) =>
-					file.type !== 'image' && !(file.file instanceof File) && file.status !== 'uploading'
+					file.type !== 'image' && !(file.upload instanceof File) && file.status !== 'uploading'
 			)
 			.map((file) => ({
 				...file,

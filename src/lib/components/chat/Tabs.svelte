@@ -24,6 +24,10 @@
 	import Sortable from 'sortablejs';
 	import { beforeNavigate, pushState } from '$app/navigation';
 	import { WEBUI_NAME } from '$lib/stores';
+	import dayjs from '$lib/dayjs';
+	import { createCanvas } from '$lib/apis/canvases';
+	import { createNoteHandler } from '$lib/components/notes/utils';
+	import { refreshFolderChatLists } from '$lib/stores/chatList';
 	import type Chat from './Chat.svelte';
 	import type { OpenMachinePath } from './Messages/machinePaths';
 	import { pageTabKey } from './Tabs/tabs';
@@ -36,6 +40,8 @@
 		replace?: boolean;
 	} | null = null;
 	import {
+		canUseCanvas,
+		canUseNotes,
 		config,
 		embed,
 		temporaryChat,
@@ -741,11 +747,19 @@
 	};
 	let historyEntry = `${get(page).state.tab} ${get(page).url.pathname}`;
 	let poppedHref = '';
+	// An open chat keeps its URL while other tabs are in front. A folder's chats are tabs too.
+	const canChangeUrl = (href: string) =>
+		href === mainChatHref ||
+		(!chatId &&
+			(href.startsWith('/c/') ||
+				!tabs.tabs.some((tab) => tab.chatId && location.pathname === `/c/${tab.chatId}`)));
 	const addHistoryEntry = (href: string) => {
 		if (new URL(href, location.origin).pathname === location.pathname) return;
+		// One entry is enough for Back to return to the chat.
+		if (!canChangeUrl(href) && activeTab?.kind === 'page') return;
 		const tab = uuidv4();
 		historyEntry = `${tab} ${get(page).url.pathname}`;
-		pushState(href, { ...get(page).state, tab });
+		pushState(canChangeUrl(href) ? href : '', { ...get(page).state, tab });
 	};
 	const showAddressed = () => {
 		if (location.pathname !== new URL(mainChatHref, location.origin).pathname) {
@@ -872,6 +886,29 @@
 			)
 				void navigatePageTab(existing.id, request.href);
 		} else openPanel(createPageTab(request), request.inSplit);
+	};
+	const openNewNote = async () => {
+		const folderId = mainTabFolder?.id;
+		const note = await createNoteHandler(
+			dayjs().locale($i18n.language).format('YYYY-MM-DD'),
+			'',
+			'',
+			folderId
+		);
+		if (!note) return;
+		openPageTab({ href: `/notes/${note.id}`, label: note.title });
+		if (folderId) void refreshFolderChatLists(folderId);
+	};
+	const openNewCanvas = async () => {
+		const canvas = await createCanvas(
+			localStorage.token,
+			$i18n.t('Untitled canvas'),
+			mainTabFolder?.id
+		).catch((error) => {
+			toast.error(`${error}`);
+			return null;
+		});
+		if (canvas) openPageTab({ href: `/canvases/${canvas.id}`, label: canvas.title });
 	};
 	/** Brings the live shells and browsers of a chat into its folder's tabs. */
 	export const joinChatSessions = async (id: string) => {
@@ -1324,14 +1361,18 @@
 		resizingSplit = null;
 		isDragging = false;
 	};
-	const openNewTerminalTab = (initialCommand?: string) => {
-		if (!selectedConnection) return askForMachine(() => openNewTerminalTab(initialCommand));
+	const nextTerminalNumber = () => {
 		let terminalNumber = 1;
 		while (
 			tabs.tabs.some((tab) => tab.kind === 'terminal' && tab.terminalNumber === terminalNumber)
 		) {
 			terminalNumber++;
 		}
+		return terminalNumber;
+	};
+	const openNewTerminalTab = (initialCommand?: string) => {
+		if (!selectedConnection) return askForMachine(() => openNewTerminalTab(initialCommand));
+		const terminalNumber = nextTerminalNumber();
 		const id = uuidv4();
 		openPanel({
 			id,
@@ -1407,6 +1448,42 @@
 			target: target ?? undefined
 		});
 		if (viewEntry && viewReady) startSession(viewEntry, tabs.tabs.find((tab) => tab.id === id)!);
+	};
+	/** Shows a browser, terminal or desktop that a model opened on a machine, beside its chat. */
+	export const openSessionTab: NonNullable<AppLayoutContext['openSessionTab']> = ({
+		kind,
+		machineId,
+		sessionId,
+		url,
+		chatId: sourceChatId
+	}) => {
+		if (!viewReady) return;
+		const terminalNumber = kind === 'terminal' ? nextTerminalNumber() : undefined;
+		const tab: Tab = {
+			id: `${kind}:${sessionId}`,
+			kind,
+			label:
+				kind === 'terminal'
+					? `${$i18n.t('Terminal')} ${terminalNumber}`
+					: $i18n.t(kind === 'browser' ? 'Browser' : 'Desktop'),
+			terminalNumber,
+			path: url,
+			machineId,
+			sessionId,
+			chatId: sourceChatId === panelChatId ? undefined : sourceChatId
+		};
+		const target = resolveTabConnection(tab);
+		if (!target) return;
+		if (kind === 'desktop') tab.id = JSON.stringify(['desktop', target.baseUrl]);
+		const existing = tabs.tabs.find((item) =>
+			sessionId ? item.sessionId === sessionId : item.id === tab.id
+		);
+		const chatTab = tabs.tabs.find((item) => item.kind === 'chat' && item.chatId === sourceChatId);
+		if (chatTab && !visibleTabIds.has(chatTab.id)) {
+			// The user is looking at something else: add the tab without switching to it.
+			if (!existing) tabs = activateTab(openTab(tabs, tab), tabs.activeId);
+		} else if (existing) selectTab(existing.id);
+		else openPanel(tab, true, chatTab?.id);
 	};
 	const closeTab = async (id: string) => {
 		if (id === mainChatTabId) return;
@@ -1701,14 +1778,11 @@
 					: undefined))
 			: undefined;
 	$: showPreviewTab = !!$embed && ($embed.chatId === chatId || !!embedSourceTab);
+	// New chats, notes and canvases are saved in the current folder.
+	$: canCreate = canOpenChat && (!mainTabFolder || !!mainTabFolder.canEdit);
 	$: availableViews = [
 		{ kind: 'files', label: $i18n.t('Files'), available: showFilesTab },
-		{
-			kind: 'chat',
-			label: $i18n.t('New Chat'),
-			// A new chat here is saved into the folder, which a read-only folder refuses
-			available: canOpenChat && (!mainTabFolder || !!mainTabFolder.canEdit)
-		},
+		{ kind: 'chat', label: $i18n.t('New Chat'), available: canCreate },
 		{ kind: 'artifacts', label: $i18n.t('Artifacts'), available: showArtifactsTab },
 		{ kind: 'preview', label: $i18n.t('Preview'), available: showPreviewTab },
 		{ kind: 'voice', label: $i18n.t('Voice'), available: !!bridge && $voiceCall },
@@ -1780,6 +1854,12 @@
 				break;
 			case Shortcut.NEW_CHAT_TAB:
 				if (canOpenChat) action = () => openFeatureTab('chat');
+				break;
+			case Shortcut.NEW_NOTE:
+				if (viewReady && !chatLoading && canCreate && $canUseNotes) action = openNewNote;
+				break;
+			case Shortcut.NEW_CANVAS:
+				if (viewReady && !chatLoading && canCreate && $canUseCanvas) action = openNewCanvas;
 				break;
 			case Shortcut.OPEN_COMMENTS:
 				if (showCommentsTab) action = () => openFeatureTab('comments');
@@ -1978,7 +2058,10 @@
 				to &&
 				(location.pathname !== to.url.pathname ||
 					tabs.tabs.some(
-						(tab) => tab.id === tabs.activeId && tab.id !== mainChatTabId && tab.kind === 'chat'
+						(tab) =>
+							tab.id === tabs.activeId &&
+							tab.id !== mainChatTabId &&
+							(tab.kind === 'chat' || tab.kind === 'page')
 					))
 			) {
 				// A folder's chats are tabs, opened again by the route.
@@ -2014,6 +2097,7 @@
 	onMount(() => {
 		if (appLayout) {
 			appLayout.openPageTab = openPageTab;
+			appLayout.openSessionTab = openSessionTab;
 			appLayout.runInTerminal = openNewTerminalTab;
 		}
 		const unregisterCapture = registerChatViewCapture(captureView);
@@ -2047,6 +2131,7 @@
 
 		return () => {
 			if (appLayout?.openPageTab === openPageTab) delete appLayout.openPageTab;
+			if (appLayout?.openSessionTab === openSessionTab) delete appLayout.openSessionTab;
 			if (appLayout?.runInTerminal === openNewTerminalTab) delete appLayout.runInTerminal;
 			unregisterCapture();
 			unsubscribeViews();
@@ -2103,7 +2188,7 @@
 							: active.href
 						: null;
 		// Settings keeps its own address while it is open over the page.
-		if (href && !get(page).state.settings) {
+		if (href && canChangeUrl(href) && !get(page).state.settings) {
 			const url = new URL(href, location.origin);
 			if (active?.id === mainChatTabId && !isSavedChatId(chatId)) {
 				// delete() re-encodes the other parameters even when it removes nothing.
@@ -2907,13 +2992,6 @@
 										>{$i18n.t('New Terminal')}</span
 									><HotkeyHint name="newTerminal" className="ms-auto" /></button
 								>{/if}
-							{#if canVoiceNote || canSelectMachine}
-								<button on:click={openVoiceNote}>
-									<Icon name="microphone" size={14} />
-									<span class="flex-1 text-start">{$i18n.t('Voice Note')}</span>
-									<HotkeyHint name="voiceNote" className="ms-auto" />
-								</button>
-							{/if}
 							{#if supportsBrowser || canSelectMachine}<button on:click={() => openBrowser()}
 									><Icon name="browser" size={14} /><span class="flex-1 text-start"
 										>{$i18n.t('Browser')}</span
@@ -2924,6 +3002,13 @@
 										>{$i18n.t('Desktop')}</span
 									><HotkeyHint name="openDesktop" className="ms-auto" /></button
 								>{/if}
+							{#if canVoiceNote || canSelectMachine}
+								<button on:click={openVoiceNote}>
+									<Icon name="microphone" size={14} />
+									<span class="flex-1 text-start">{$i18n.t('Voice Note')}</span>
+									<HotkeyHint name="voiceNote" className="ms-auto" />
+								</button>
+							{/if}
 							{#each newTabViews.filter((view) => view.kind !== 'artifacts') as view}
 								<button
 									on:click={() =>
@@ -2942,6 +3027,24 @@
 										<HotkeyHint name="openComments" className="ms-auto" />
 									{/if}
 								</button>
+								{#if view.kind === 'chat'}
+									{#if $canUseNotes}
+										<button on:click={openNewNote}>
+											<NotesIcon className="size-3.5 shrink-0" />
+											<span class="flex-1 text-start">{$i18n.t('New Note')}</span>
+											<HotkeyHint name="newNote" className="ms-auto" />
+										</button>
+									{/if}
+									{#if $canUseCanvas}
+										<button on:click={openNewCanvas}>
+											<CanvasIcon className="size-3.5 shrink-0" />
+											<span class="flex-1 text-start"
+												>{$i18n.t('settings.personal.shortcuts.newCanvas.label')}</span
+											>
+											<HotkeyHint name="newCanvas" className="ms-auto" />
+										</button>
+									{/if}
+								{/if}
 							{/each}
 							{#if groupChatOverview(group) ? Object.keys(groupChatOverview(group)?.history?.messages ?? {}).length > 0 : hasMessages}
 								<button on:click={() => openOverview(groupChatTabId(group))}>
