@@ -302,9 +302,9 @@
 	export let onEmbeddedChatTitle: ((chatId: string, title: string) => void | Promise<void>) | null =
 		null;
 	// The HTML and SVG found in this chat's answers. An embedded chat can open them only
-	// through onOpenArtifacts; the main chat opens them in its own tabs.
-	export let artifacts: Writable<{ type: string; content: string }[]> = writable([]);
-	export let onOpenArtifacts: ((code?: string) => void) | null = null;
+	// through onOpenPreview; the main chat opens them in its own tabs.
+	export let previews: Writable<{ type: string; content: string }[]> = writable([]);
+	export let onOpenPreview: ((code?: string) => void) | null = null;
 	export let onOpenMachinePath: OpenMachinePath | null = null;
 
 	let loading = true;
@@ -576,14 +576,14 @@
 	let generating = false;
 	let dragged = false;
 	let generationController = null;
-	const openArtifacts = (code?: string) => {
+	const openPreview = (code?: string) => {
 		// the list is rebuilt after a debounce, so it can lag behind the block being opened
 		getContents();
-		if (embedded) onOpenArtifacts?.(code);
-		else tabs?.openArtifacts(code);
+		if (embedded) onOpenPreview?.(code);
+		else tabs?.openPreview(code);
 	};
 	// a notes chat has nowhere to show them
-	$: canOpenArtifacts = !embedded || !!onOpenArtifacts;
+	$: canOpenPreview = !embedded || !!onOpenPreview;
 
 	$: pathMachine = $machines?.find((machine) => machine.id === $selectedMachineId);
 	$: canOpenPath =
@@ -1804,6 +1804,8 @@
 
 	let joinedChatId = '';
 	let roomJoined = false;
+	// The socket has no id while it reconnects.
+	let sessionId: string | undefined = $socket?.id;
 	// Per streaming message: its chat, the last event number applied, and events waiting to be applied.
 	let messageStreams: Record<string, { chatId: string; sequence?: number; queue: any[] }> = {};
 
@@ -2569,6 +2571,7 @@
 		);
 
 	const handleSocketConnect = async () => {
+		sessionId = $socket?.id;
 		clearTyping();
 		if (!$chatId || !$socket?.id) return;
 		if (isTemporaryChatId($chatId)) {
@@ -3001,7 +3004,7 @@
 				contentsRAF = null;
 			}, 0);
 		} else {
-			artifacts.set([]);
+			previews.set([]);
 		}
 	};
 
@@ -3386,7 +3389,7 @@
 			}
 		});
 
-		artifacts.set(contents);
+		previews.set(contents);
 	};
 
 	// Web functions
@@ -4321,7 +4324,7 @@
 			})),
 			...(event ? { event: event } : {}),
 			chat_id: _chatId,
-			session_id: $socket?.id,
+			session_id: sessionId,
 			id: responseMessageId
 		}).catch((error) => {
 			toast.error(`${error}`);
@@ -4710,7 +4713,9 @@
 		chatFiles.push(
 			..._files.filter(
 				(item) =>
-					['doc', 'text', 'note', 'chat', 'folder', 'collection'].includes(item.type) ||
+					['doc', 'text', 'note', 'canvas', 'artifact', 'chat', 'folder', 'collection'].includes(
+						item.type
+					) ||
 					(item.type === 'file' && !isRasterImageContentType(item?.content_type))
 			)
 		);
@@ -5066,12 +5071,10 @@
 		folderSection === 'overview'
 			? null
 			: {
-					files: $i18n.t('Files'),
-					chats: $i18n.t('Chats'),
 					tasks: $i18n.t('Tasks'),
-					notes: $i18n.t('Notes'),
-					automations: $i18n.t('Automations'),
-					knowledge: $i18n.t('Knowledge')
+					chats: $i18n.t('Chats'),
+					knowledge: $i18n.t('Knowledge'),
+					library: $i18n.t('Library')
 				}[folderSection];
 
 	// Renaming the folder from its tab saves like the Edit Folder modal.
@@ -5647,7 +5650,9 @@
 		files.push(
 			...(userMessage?.files ?? []).filter(
 				(item) =>
-					['doc', 'text', 'note', 'chat', 'collection', 'folder'].includes(item.type) ||
+					['doc', 'text', 'note', 'canvas', 'artifact', 'chat', 'collection', 'folder'].includes(
+						item.type
+					) ||
 					(item.type === 'file' && !isRasterImageContentType(item?.content_type))
 			)
 		);
@@ -5798,7 +5803,7 @@
 				},
 				...(useChatVariablesFallback ? { chat_variables: chatVariables } : {}),
 
-				session_id: $socket?.id,
+				session_id: sessionId,
 				chat_id: _chatId || undefined,
 				folder_id:
 					$selectedFolder?.id ?? ($temporaryChat && draftFolderId ? draftFolderId : undefined),
@@ -7027,7 +7032,7 @@
 										bottomPadding={files.length > 0}
 										{onSelect}
 										{onInsertToNote}
-										onOpenArtifacts={canOpenArtifacts ? openArtifacts : null}
+										onOpenPreview={canOpenPreview ? openPreview : null}
 										onOpenPath={canOpenPath ? openPath : null}
 										threads={$chatThreads ?? []}
 										onOpenThreads={chatStatus ? () => (showChatStatus = true) : null}
@@ -7281,6 +7286,8 @@
 							>
 								<Placeholder
 									onNewFolderChat={() => tabs?.openFeatureTab('chat')}
+									onOpenFiles={(target, directory) =>
+										tabs?.openMachinePath(target, directory, 'directory')}
 									bind:folderTabActions
 									bind:folderSection
 									{selectedMachineId}
@@ -7402,7 +7409,7 @@
 					bind:chatHistory={history}
 					bind:files
 					chatId={$chatId}
-					mainArtifacts={artifacts}
+					mainPreviews={previews}
 					bind:this={tabs}
 					folderId={chat ? (chat.folder_id ?? null) : ($selectedFolder?.id ?? null)}
 					chatUser={chatOwner}

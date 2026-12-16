@@ -25,7 +25,8 @@
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
 	const appLayout = getContext<AppLayoutContext | undefined>('appLayout');
 
-	import { WEBUI_NAME, config, user, pinnedNotes, settings } from '$lib/stores';
+	import { WEBUI_NAME, config, user, settings } from '$lib/stores';
+	import { isPinned, pins, refreshPins, togglePin } from '$lib/stores/pins';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import {
 		createNewNote,
@@ -35,9 +36,7 @@
 		searchNotes,
 		updateNoteFolderIdById,
 		getNoteTags,
-		getNoteOwners,
-		toggleNotePinnedStatusById,
-		getPinnedNoteList
+		getNoteOwners
 	} from '$lib/apis/notes';
 	import { copyToClipboard } from '$lib/utils';
 	import { downloadNote, createNoteHandler, groupNotes, setNoteDragData } from './utils';
@@ -186,7 +185,7 @@
 			// The row goes right away; the refresh reconciles the pages already loaded.
 			items = (items ?? []).filter((note) => note.id !== id);
 			total = Math.max(0, (total ?? 1) - 1);
-			pinnedNotes.set(await getPinnedNoteList(localStorage.token).catch(() => []));
+			await refreshPins(localStorage.token);
 			getItemsPage(true);
 		}
 	};
@@ -668,7 +667,7 @@
 				<label
 					class="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-base-400 dark:text-base-500"
 				>
-					<FileNavIcon name="search" size={14} class="shrink-0" />
+					<FileNavIcon name="search" class="size-3.5 shrink-0" />
 					<input
 						class="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-base-800 outline-hidden placeholder:text-base-400 dark:text-base-100 dark:placeholder:text-base-500"
 						bind:this={searchInputElement}
@@ -726,7 +725,7 @@
 							<DropdownSub contentClass="select-none z-50" maxWidth={320} sideOffset={6}>
 								<button slot="trigger" type="button" class={subRow}>
 									<span class="text-base-500 dark:text-base-400"
-										><FileNavIcon name="eye" size={14} /></span
+										><FileNavIcon name="eye" class="size-3.5" /></span
 									>
 									<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Show')}</span>
 									<span class="max-w-24 truncate text-base-500 dark:text-base-400"
@@ -753,7 +752,7 @@
 								<DropdownSub contentClass="select-none z-50" maxWidth={320} sideOffset={6}>
 									<button slot="trigger" type="button" class={subRow}>
 										<span class="text-base-500 dark:text-base-400"
-											><FileNavIcon name="lock" size={14} /></span
+											><FileNavIcon name="lock" class="size-3.5" /></span
 										>
 										<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Access')}</span>
 										<span class="max-w-24 truncate text-base-500 dark:text-base-400"
@@ -783,7 +782,7 @@
 								>
 									<button slot="trigger" type="button" class={subRow}>
 										<span class="text-base-500 dark:text-base-400"
-											><FileNavIcon name="user" size={14} /></span
+											><FileNavIcon name="user" class="size-3.5" /></span
 										>
 										<span class="min-w-0 flex-1 truncate text-start">{$i18n.t('Owner')}</span>
 										{#if selectedOwners.length}<span class="text-xs tabular-nums text-base-400"
@@ -795,8 +794,7 @@
 									<div class="flex h-[1.6875rem] items-center gap-2 px-2">
 										<FileNavIcon
 											name="search"
-											size={12}
-											class="shrink-0 text-base-400 dark:text-base-500"
+											class="size-3 shrink-0 text-base-400 dark:text-base-500"
 										/>
 										<input
 											class="min-w-0 flex-1 bg-transparent text-[0.8125rem] outline-none placeholder:text-base-400 dark:placeholder:text-base-500"
@@ -852,8 +850,7 @@
 									<div class="flex h-[1.6875rem] items-center gap-2 px-2">
 										<FileNavIcon
 											name="search"
-											size={12}
-											class="shrink-0 text-base-400 dark:text-base-500"
+											class="size-3 shrink-0 text-base-400 dark:text-base-500"
 										/>
 										<input
 											class="min-w-0 flex-1 bg-transparent text-[0.8125rem] outline-none placeholder:text-base-400 dark:placeholder:text-base-500"
@@ -927,7 +924,7 @@
 									aria-checked={displayOption === value}
 									on:click={() => setDisplayOption(value)}
 								>
-									<FileNavIcon name={icon} size={14} />
+									<FileNavIcon name={icon} class="size-3.5" />
 									<span class="flex-1 text-start">{$i18n.t(label)}</span>
 									{#if displayOption === value}<Check className="size-3! shrink-0" />{/if}
 								</button>
@@ -984,12 +981,12 @@
 
 						<DropdownMenu slot="content" className="w-52">
 							<button type="button" on:click={() => (showGraph = true)}>
-								<FileNavIcon name="graph" size={14} />
+								<FileNavIcon name="graph" class="size-3.5" />
 								<span class="flex-1 text-start">{$i18n.t('Graph view')}</span>
 							</button>
 							<hr class="border-base-50/30 dark:border-base-800/30" />
 							<button type="button" on:click={() => notesImportInputElement?.click()}>
-								<FileNavIcon name="upload" size={14} />
+								<FileNavIcon name="upload" class="size-3.5" />
 								<span class="flex-1 text-start">{$i18n.t('Import txt/md')}</span>
 							</button>
 						</DropdownMenu>
@@ -1082,34 +1079,17 @@
 					<!-- svelte-ignore a11y-no-static-element-interactions -->
 					<div class="@container h-full my-1" on:keydown={navigate}>
 						<div>
-							{#if displayOption === null}
-								<div
-									class="flex w-full items-center gap-2 px-2 pb-2 text-xs text-base-400 dark:text-base-600"
-								>
-									<div class="flex min-w-0 flex-1 items-center">
-										<button
-											class="flex min-w-0 items-center gap-1 py-0.5 text-start"
-											type="button"
-											on:click={() => setSortKey('name')}
-										>
-											{$i18n.t('Title')}
-											{#if sortKey === 'name'}
-												{#if sortDirection === 'asc'}
-													<ChevronUp className="size-2" />
-												{:else}
-													<ChevronDown className="size-2" />
-												{/if}
-											{/if}
-										</button>
-									</div>
-
+							<div
+								class="flex w-full items-center gap-2 px-2 pb-2 text-xs text-base-400 dark:text-base-600"
+							>
+								<div class="flex min-w-0 flex-1 items-center">
 									<button
-										class="flex shrink-0 items-center justify-end gap-1 py-0.5 text-end"
+										class="flex min-w-0 items-center gap-1 py-0.5 text-start"
 										type="button"
-										on:click={() => setSortKey('updated_at')}
+										on:click={() => setSortKey('name')}
 									>
-										{$i18n.t('Updated at')}
-										{#if sortKey === 'updated_at'}
+										{$i18n.t('Title')}
+										{#if sortKey === 'name'}
 											{#if sortDirection === 'asc'}
 												<ChevronUp className="size-2" />
 											{:else}
@@ -1118,7 +1098,22 @@
 										{/if}
 									</button>
 								</div>
-							{/if}
+
+								<button
+									class="flex shrink-0 items-center justify-end gap-1 py-0.5 text-end"
+									type="button"
+									on:click={() => setSortKey('updated_at')}
+								>
+									{$i18n.t('Updated at')}
+									{#if sortKey === 'updated_at'}
+										{#if sortDirection === 'asc'}
+											<ChevronUp className="size-2" />
+										{:else}
+											<ChevronDown className="size-2" />
+										{/if}
+									{/if}
+								</button>
+							</div>
 
 							{#each groupedNotes as [timeRange, notesList], idx (timeRange)}
 								<div class="w-full px-2 pb-1 text-xs text-base-500 dark:text-base-500">
@@ -1198,9 +1193,8 @@
 																<span class="flex h-full w-full items-center justify-center">
 																	<FileNavIcon
 																		name="page-text"
-																		size={20}
 																		strokeWidth={1.2}
-																		class="text-base-400 dark:text-base-500"
+																		class="size-5 text-base-400 dark:text-base-500"
 																	/>
 																</span>
 															{/if}
@@ -1278,13 +1272,8 @@
 															selectedNote = note;
 															showDeleteConfirm = true;
 														}}
-														isPinned={$pinnedNotes.some((n) => n.id === note.id)}
-														onPin={async () => {
-															await toggleNotePinnedStatusById(localStorage.token, note.id);
-															pinnedNotes.set(
-																await getPinnedNoteList(localStorage.token).catch(() => [])
-															);
-														}}
+														isPinned={isPinned($pins, 'note', note.id)}
+														onPin={() => togglePin(localStorage.token, 'note', note.id)}
 														onChange={(state) => {
 															openNoteMenuId = state ? note.id : null;
 														}}
@@ -1298,7 +1287,7 @@
 															data-focus-row={note.id}
 															aria-label={$i18n.t('More')}
 														>
-															<FileNavIcon name="three-dots" size={12} strokeWidth={1.4} />
+															<FileNavIcon name="three-dots" class="size-3" strokeWidth={1.4} />
 														</button>
 													</NoteMenu>
 												{/if}

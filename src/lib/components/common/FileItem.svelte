@@ -2,7 +2,7 @@
 	import { createEventDispatcher, getContext } from 'svelte';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 
-	import { formatFileSize, safeLinkUrl } from '$lib/utils';
+	import { formatFileSize, resourceLink, safeLinkUrl } from '$lib/utils';
 	import type { AppLayoutContext } from '$lib/types';
 	import { embed, settings, showEmbeds, showFileNavPath, showTabs, user } from '$lib/stores';
 
@@ -40,6 +40,8 @@
 	import DocumentPage from '../icons/DocumentPage.svelte';
 	import Database from '../icons/Database.svelte';
 	import PageEdit from '../icons/PageEdit.svelte';
+	import Canvas from '../icons/Canvas.svelte';
+	import Cube from '../icons/Cube.svelte';
 	import ChatBubble from '../icons/ChatBubble.svelte';
 	import Folder from '../icons/Folder.svelte';
 	let showModal = false;
@@ -104,6 +106,10 @@
 
 			if (filesystemPath) {
 				showFileNavPath.set(filesystemPath);
+			} else if (['note', 'canvas', 'artifact'].includes(item?.type) && item.id) {
+				const href = resourceLink(item.type, item.id);
+				if (appLayout?.openPageTab) appLayout.openPageTab({ href, label: name, inSplit: true });
+				else window.open(href, '_blank');
 			} else if (item?.type === 'collection' && openInTab()) {
 				// Browsed beside the chat
 			} else if (canOpenKnowledge()) {
@@ -165,19 +171,27 @@
 							? $i18n.t('Knowledge Base')
 							: type === 'note'
 								? $i18n.t('Note')
-								: type === 'chat'
-									? $i18n.t('Chat')
-									: type === 'folder'
-										? $i18n.t('Folder')
-										: type === 'file' || type === 'filesystem'
-											? $i18n.t('File')
-											: $i18n.t('Document')}
+								: type === 'canvas'
+									? $i18n.t('Canvas')
+									: type === 'artifact'
+										? $i18n.t('Artifact')
+										: type === 'chat'
+											? $i18n.t('Chat')
+											: type === 'folder'
+												? $i18n.t('Folder')
+												: type === 'file' || type === 'filesystem'
+													? $i18n.t('File')
+													: $i18n.t('Document')}
 						placement="top"
 					>
 						{#if type === 'collection'}
 							<Database className="size-3.5" />
 						{:else if type === 'note'}
 							<PageEdit className="size-3.5" />
+						{:else if type === 'canvas'}
+							<Canvas className="size-3.5" />
+						{:else if type === 'artifact'}
+							<Cube className="size-3.5" />
 						{:else if type === 'chat'}
 							<ChatBubble className="size-3.5" />
 						{:else if type === 'folder'}
@@ -207,6 +221,10 @@
 						{$i18n.t('File')}
 					{:else if type === 'note'}
 						{$i18n.t('Note')}
+					{:else if type === 'canvas'}
+						{$i18n.t('Canvas')}
+					{:else if type === 'artifact'}
+						{$i18n.t('Artifact')}
 					{:else if type === 'chat'}
 						{$i18n.t('Chat')}
 					{:else if type === 'folder'}
@@ -242,6 +260,10 @@
 									{$i18n.t('Knowledge')}
 								{:else if type === 'note'}
 									{$i18n.t('Note')}
+								{:else if type === 'canvas'}
+									{$i18n.t('Canvas')}
+								{:else if type === 'artifact'}
+									{$i18n.t('Artifact')}
 								{:else if type === 'chat'}
 									{$i18n.t('Chat')}
 								{:else if type === 'folder'}

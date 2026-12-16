@@ -1243,6 +1243,16 @@ async def search_notes(
         return JSONCodec.dumps({'error': str(e)})
 
 
+async def _new_item_folder_id(metadata: dict | None, user_id: str) -> str | None:
+    """The folder of the chat a note, canvas or artifact is made in, if the user may add to it."""
+    metadata = metadata or {}
+    chat_id = metadata.get('chat_id')
+    chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
+    # Temporary and sub-agent chats have no saved folder; theirs comes with the request.
+    folder_id = (chat and chat.folder_id) or metadata.get('folder_id')
+    return folder_id if folder_id and await has_folder_write_access(user_id, folder_id) else None
+
+
 def _note_pages(data: dict) -> list[dict]:
     return [{'id': page['id'], 'title': page['title'], 'parent_id': page.get('parent_id')} for page in data['pages']]
 
@@ -1361,13 +1371,7 @@ async def manage_note(
                 )
             if not title or content is None:
                 return JSONCodec.dumps({'error': 'create needs title and content', 'code': 'content_required'})
-            metadata = __metadata__ or {}
-            chat_id = metadata.get('chat_id')
-            chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
-            # Temporary and sub-agent chats have no saved folder; theirs comes with the request.
-            folder_id = (chat and chat.folder_id) or metadata.get('folder_id')
-            if folder_id and not await has_folder_write_access(user_id, folder_id):
-                folder_id = None
+            folder_id = await _new_item_folder_id(__metadata__, user_id)
             # No grants of its own - only the owner and the folder's members can access
             form = NoteForm(title=title, data={'content': {'md': content}}, folder_id=folder_id, access_grants=[])
             editor = await Users.get_user_by_id(user_id)
@@ -1690,7 +1694,7 @@ async def manage_canvas(
     When the user says "this" or "here", or asks about something on the canvas, view it before you answer: they may have drawn on it or selected something since you last looked.
     view returns every node and edge, what people changed since you last viewed it in this chat (who, and each changed field), and the ids the user has selected, so "change this" means the selection. Drawings and lines are described by what they touch, and on an image by which part of it they mark. It also returns people's comments, each with its replies and the id of the node it is on (or the x and y it is at).
     screenshot returns a picture of the whole canvas, or a close look at the area of the elements in ids. Use it to check how your changes look, to see images, or to read handwriting and sketches. It is exact while the canvas is open in the user's browser, and drawn from the saved canvas otherwise.
-    create makes a new private canvas from title and optional operations. update applies operations to an existing canvas. delete removes it.
+    create makes a new canvas from title and optional operations. In a chat inside a folder, it goes in that folder and everyone who can open the folder can see it; otherwise it is private. update applies operations to an existing canvas. delete removes it.
     Operations apply all or none, in order, and the result says what each one did. Ids are short strings; give your own (like "auth") to refer to them later in the same request.
     - {"action": "mermaid", "source": "flowchart TD\n A[Client] --> B{Auth?}"}: a Mermaid flowchart (graph) or sequenceDiagram becomes editable nodes and edges, laid out for you. Prefer this for diagrams.
     - {"action": "add_node", "node": {"id": "auth", "text": "Auth service", "shape": "rectangle", "color": "4"}}
@@ -1707,7 +1711,7 @@ async def manage_canvas(
     Edge fields: fromNode, toNode, label, color, dashed, fromEnd and toEnd ("none" or "arrow"; toEnd defaults to an arrow), fromSide and toSide (top, right, bottom, left; chosen for you when left out).
 
     :param method: view, screenshot, create, update or delete
-    :param id: The canvas id from search_canvases or create. Not for create.
+    :param id: The canvas id from an attached canvas, search_canvases or create. Not for create.
     :param title: The canvas title: required for create, renames on update
     :param operations: Element operations for create or update
     :param ids: For screenshot: show only the area these elements take up, close up
@@ -1745,7 +1749,9 @@ async def manage_canvas(
         if method == 'create':
             if not title or not title.strip():
                 return JSONCodec.dumps({'error': 'title is required to create a canvas'})
-            canvas = await Canvases.insert_new_canvas(user.id, CanvasForm(title=title.strip()))
+            canvas = await Canvases.insert_new_canvas(
+                user.id, CanvasForm(title=title.strip(), folder_id=await _new_item_folder_id(__metadata__, user.id))
+            )
             applied = []
             if operations:
                 try:
@@ -1833,6 +1839,204 @@ async def manage_canvas(
         return JSONCodec.dumps({'error': 'method must be view, screenshot, create, update or delete'})
     except Exception as e:
         log.exception(f'manage_canvas error: {e}')
+        return JSONCodec.dumps({'error': str(e), 'code': 'unexpected_error'})
+
+
+# Artifact tools
+
+
+async def search_artifacts(
+    query: str = '',
+    count: int = 10,
+    __user__: dict = None,
+) -> str:
+    """
+    Find artifacts (saved pages and small apps) the user can open, by title.
+
+    :param query: Words to match in an artifact's title; empty lists the most recently changed
+    :param count: Maximum number of artifacts to return (default: 10)
+    :return: JSON list of artifacts with id, title and when they last changed
+    """
+    if not __user__:
+        return JSONCodec.dumps({'error': 'User context not available'})
+    try:
+        from open_webui.models.artifacts import Artifacts
+
+        user_id = __user__.get('id')
+        group_ids = [group.id for group in await Groups.get_groups_by_member_id(user_id, include_inherited=True)]
+        result = await Artifacts.search_artifacts(
+            user_id,
+            {'query': query, 'user_id': user_id, 'group_ids': group_ids, 'permission': 'read'},
+            limit=max(1, min(count, 50)),
+        )
+        return JSONCodec.dumps(
+            [
+                {
+                    'id': artifact.id,
+                    'title': artifact.title,
+                    'url': f'/artifacts/{artifact.id}',
+                    'updated_at': artifact.updated_at,
+                }
+                for artifact in result.items
+            ],
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        log.exception(f'search_artifacts error: {e}')
+        return JSONCodec.dumps({'error': str(e)})
+
+
+async def manage_artifact(
+    method: Literal['view', 'create', 'update', 'delete'],
+    id: Optional[str] = None,
+    title: Optional[str] = None,
+    operations: Optional[list[dict]] = None,
+    tools: Optional[list[str]] = None,
+    state: Optional[dict] = None,
+    path: Optional[str] = None,
+    commit_message: Optional[str] = None,
+    open: Optional[bool] = None,
+    __request__: Request = None,
+    __user__: dict = None,
+    __metadata__: dict = None,
+    __event_emitter__: callable = None,
+) -> str | dict:
+    """
+    View, create, update or delete an artifact: a saved page or small app (tracker, dashboard, game, tool) the user keeps, shares and opens again.
+
+    Use it when the user wants something to keep using. For a chart or explainer inside the answer, do not.
+    create makes a new artifact from title and operations. In a chat inside a folder, it goes in that folder and everyone who can open the folder can see it; otherwise it is private. view returns its files, tools and saved data, or one file's text with path. update applies operations, changes tools or title, or saves data. delete removes it. Every change to the page is kept as a version the user can go back to.
+    Operations apply all or none, in order:
+    - {"op": "put", "path": "index.html", "content": "<!doctype html>..."}: write a file. With "encoding": "base64" for a binary one.
+    - {"op": "put", "source": "/home/user/app/dist"}: copy a folder from the chat's machine; path is where it goes, the top when left out. It replaces what was there. source may also be one machine file, or an uploaded file's /api/v1/files/.../content.
+    - {"op": "edit", "path": "index.html", "old_text": "...", "new_text": "..."}: replace text that occurs exactly once. Prefer this to writing a file again.
+    - {"op": "delete", "path": "old.js"}: remove a file or folder.
+    The page is index.html. It may use other files by relative path, such as "assets/app.js"; build with relative paths too (vite build --base=./).
+    The page runs in a sandbox without localStorage, cookies or access to Open WebUI. Scripts get window.openwebui instead:
+    - await openwebui.get(key), await openwebui.set(key, value): JSON values saved with the artifact, the same for everyone who opens it; null removes a key. Only people who can edit the artifact can set, so handle a rejected set.
+    - openwebui.watch(key, callback): calls back with the value now and whenever it changes, from anyone or from you.
+    - await openwebui.call("connector.tool", args): calls one of the artifact's tools as the person viewing, who approves them first; one that changes something asks every time. It rejects when refused or unavailable, so show that. The user's own tasks, events, notes and chats are tools too, such as "builtin.search_tasks".
+    - openwebui.context.theme is "light" or "dark", also on <html data-theme>; the openwebui:contextchange event tells of a change. Support both.
+    Pages start with Open WebUI's font, text sizes, colors and controls, for light and dark, in a centered column (body margin 0 makes it full width). Plain HTML already fits in: buttons are muted text, type="submit" is the filled one, inputs have no box, aria-pressed="true" marks the active tab, and role="switch" on a checkbox makes a switch. Lay it out however suits the task, flat and compact, without decoration or boxes around everything. Use rem, and var(--owui-X) for colors: background, surface, text, muted, border, track, accent, green, amber or red. Never set font-family or font-weight: text is always the app's font at regular weight. Any style the user asks for comes first.
+    When the user wants a widget or something for their Home, also write widget.html: a compact page that shares the saved data and is shown in a tile, while index.html is the full view. The user drags a tile to any size from about 180x148 px up to the full width of 750 px, so lay it out with flex or grid and media queries: show the one thing that matters when it is small and more when there is room, never a scrollbar. It starts with the same font, colors and controls, smaller and with no margin to spare, and sits directly on Home without a border, card or background. Show one thing. A click opens index.html unless it lands on a link, button or input, so use those for anything that can be done in the tile. The user adds it with Add to Home in the artifact's menu.
+    tools lists every tool the page calls, such as ["gmail.search_emails"], and replaces the earlier list. Call a tool yourself first to see what it returns. A page with tools can reach only its own files: no CDN, outside image or fetch, so include libraries as files. A page without tools may load scripts from a CDN.
+    Start workers from a blob, not a file. Put text from tools or people in the page with textContent, never innerHTML.
+
+    :param method: view, create, update or delete
+    :param id: The artifact id from an attached artifact, search_artifacts or create. Not for create.
+    :param title: The artifact title: required for create, renames on update
+    :param operations: File operations for create or update
+    :param tools: The tools the page may call, as connector.tool
+    :param state: Data to save for the page, by key; null removes a key. Other keys stay as they are
+    :param path: For view: return this file's text
+    :param commit_message: A few words on what changed, shown in the history
+    :param open: Open the artifact beside the chat. Create and update open it unless this is false; view opens it only when true
+    :return: JSON with the artifact, or what was saved
+    """
+    if not __user__:
+        return JSONCodec.dumps({'error': 'User context not available'})
+    try:
+        from open_webui.models.artifacts import Artifacts
+        from open_webui.utils.access_control.artifacts import has_artifact_access
+        from open_webui.utils.artifacts import (
+            ArtifactOperationError,
+            create_artifact,
+            delete_artifact,
+            read_file,
+            set_artifact_state,
+            tool_summary,
+            update_artifact,
+        )
+
+        user = await Users.get_user_by_id(__user__.get('id'))
+        if not user:
+            return JSONCodec.dumps({'error': 'User not found'})
+
+        async def respond(artifact, opens: bool):
+            if opens and __event_emitter__:
+                await __event_emitter__({'type': 'chat:tab:open', 'data': {'href': f'/artifacts/{artifact.id}'}})
+            return JSONCodec.dumps(
+                {
+                    'status': 'success',
+                    'id': artifact.id,
+                    'title': artifact.title,
+                    'files': [{'path': file['path'], 'size': file['size']} for file in artifact.data['files']],
+                    'tools': [tool_summary(tool) for tool in artifact.data['tools']],
+                },
+                ensure_ascii=False,
+            )
+
+        if method == 'create':
+            if not title or not title.strip():
+                return JSONCodec.dumps({'error': 'title is required to create an artifact'})
+            artifact = await create_artifact(
+                __request__,
+                user,
+                title.strip(),
+                operations or [],
+                tools,
+                metadata=__metadata__,
+                folder_id=await _new_item_folder_id(__metadata__, user.id),
+                commit_message=commit_message,
+            )
+            if state:
+                await set_artifact_state(artifact.id, state)
+            return await respond(artifact, open is not False)
+
+        artifact = await Artifacts.get_artifact_by_id(id) if id else None
+        if not artifact:
+            return JSONCodec.dumps({'error': 'Artifact not found', 'code': 'not_found'})
+        permission = 'read' if method == 'view' else 'write'
+        if user.role != 'admin' and not await has_artifact_access(user.id, artifact, permission):
+            return JSONCodec.dumps({'error': 'Access denied'})
+
+        if method == 'view':
+            if path:
+                file = next((file for file in artifact.data['files'] if file['path'] == path), None)
+                if not file:
+                    return JSONCodec.dumps({'error': f'{path} was not found', 'code': 'not_found'})
+                try:
+                    return (await read_file(file)).decode('utf-8')
+                except UnicodeDecodeError:
+                    return JSONCodec.dumps({'error': f'{path} is not a text file'})
+            viewed = JSONCodec.loads(await respond(artifact, bool(open)))
+            return JSONCodec.dumps({**viewed, 'state': artifact.state or {}}, ensure_ascii=False)
+
+        if method == 'update':
+            if not operations and not title and tools is None and not state:
+                return JSONCodec.dumps({'error': 'Give operations, tools, state or a new title'})
+            if operations or title or tools is not None:
+                artifact = await update_artifact(
+                    __request__,
+                    user,
+                    artifact,
+                    title=title.strip() if title and title.strip() else None,
+                    operations=operations,
+                    tools=tools,
+                    commit_message=commit_message,
+                    metadata=__metadata__,
+                )
+            if state:
+                await set_artifact_state(artifact.id, state)
+            return await respond(artifact, open is not False)
+
+        if method == 'delete':
+            if user.role != 'admin' and artifact.user_id != user.id:
+                return JSONCodec.dumps({'error': 'Only the owner can delete an artifact'})
+            await delete_artifact(artifact)
+            return JSONCodec.dumps({'status': 'success', 'id': artifact.id})
+
+        return JSONCodec.dumps({'error': 'method must be view, create, update or delete'})
+    except ArtifactOperationError as e:
+        return JSONCodec.dumps({'error': str(e), 'code': 'invalid_operation'})
+    except HTTPException as e:
+        if e.status_code == 409:
+            return JSONCodec.dumps(
+                {'error': 'Someone changed it meanwhile. View it and try again.', 'code': 'conflict'}
+            )
+        return JSONCodec.dumps({'error': str(e.detail)})
+    except Exception as e:
+        log.exception(f'manage_artifact error: {e}')
         return JSONCodec.dumps({'error': str(e), 'code': 'unexpected_error'})
 
 
