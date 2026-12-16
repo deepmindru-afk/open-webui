@@ -2867,7 +2867,8 @@
 			console.log('File uploaded successfully:', uploadedFile);
 
 			// Update file item with upload results
-			fileItem.status = 'uploaded';
+			fileItem.status = uploadedFile.error ? 'error' : 'uploaded';
+			fileItem.error = uploadedFile.error ?? '';
 			fileItem.file = uploadedFile;
 			fileItem.id = uploadedFile.id;
 			fileItem.size = file.size;
@@ -2875,7 +2876,8 @@
 			fileItem.url = `${uploadedFile.id}`;
 
 			files = files;
-			toast.success($i18n.t('File uploaded successfully'));
+			if (uploadedFile.error) toast.warning(uploadedFile.error);
+			else toast.success($i18n.t('File uploaded successfully'));
 		} catch (e) {
 			console.error('Error uploading file:', e);
 			fileItem.status = 'error';
@@ -7286,8 +7288,7 @@
 							>
 								<Placeholder
 									onNewFolderChat={() => tabs?.openFeatureTab('chat')}
-									onOpenFiles={(target, directory) =>
-										tabs?.openMachinePath(target, directory, 'directory')}
+									onOpenFiles={(target, path, type) => tabs?.openMachinePath(target, path, type)}
 									bind:folderTabActions
 									bind:folderSection
 									{selectedMachineId}
