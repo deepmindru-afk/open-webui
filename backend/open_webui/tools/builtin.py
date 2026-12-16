@@ -79,7 +79,7 @@ from open_webui.tools.knowledge_fs import kb_exec  # noqa: F401 — re-exported
 from open_webui.utils.access_control.files import has_access_to_note_files
 from open_webui.utils.access_control.folders import has_folder_write_access
 from open_webui.utils.access_control.notes import has_note_access
-from open_webui.utils.chat_id import is_saved_chat_id
+from open_webui.utils.chat_id import is_saved_chat_id, is_temporary_chat_id
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.memory import get_chat_search_condition
 from open_webui.utils.notifications import notify_target
@@ -558,6 +558,7 @@ async def ask_user(
     """
     Ask the user clarifying questions before continuing.
     Use this when the next step depends on user intent, preference, or a tradeoff that cannot be inferred safely.
+    Call it on its own, not alongside other tools.
 
     :param questions: 1-3 question objects, each with id, header, question, and 2-3 options. Each option needs label and description.
         List the option you recommend first; the UI labels the first option Recommended.
@@ -847,7 +848,7 @@ async def run_program(
     entries), never whole tool results: only what the program prints or returns comes back to you.
     asyncio, json, re, math, collections, itertools and datetime are already imported. Modules such as ast are
     missing, and nothing can read files or the network, not even os or open(), so all data comes through tools.
-    At most 1000 tool calls per program.
+    At most 500 tool calls one after another.
     If a program fails, fix it and run it again. For data analysis with packages, use execute_code instead.
 
     :param code: Python source. Top-level await and return are allowed.
@@ -1021,7 +1022,7 @@ async def search_memories(
     """
     Search or browse saved memories by content, path, type, or memory ID.
 
-    :param query: Optional query to search memory content and path
+    :param query: Exact text to find in a memory or its path, so use one word; empty lists recent memories
     :param count: Number of memories to return (default 5)
     :param type: "user", "context", or "all"
     :param path: Optional memory path to search around
@@ -1082,7 +1083,7 @@ async def update_memory(
     unless the user explicitly asks you to remember them.
     Path is optional. Use it as a stable memory address to group related memories.
     Prefer an existing path from list_memory_paths when one fits.
-    Leave path empty when no useful grouping is clear.
+    Leave path empty when no useful grouping is clear. Leave path out of a replace to keep it.
 
     Operation shapes:
     - {"action": "add", "content": "...", "type": "user"|"context", "path": "..."}
@@ -1247,8 +1248,11 @@ async def _new_item_folder_id(metadata: dict | None, user_id: str) -> str | None
     """The folder of the chat a note, canvas or artifact is made in, if the user may add to it."""
     metadata = metadata or {}
     chat_id = metadata.get('chat_id')
+    # The folder's members cannot see a temporary chat, so what it makes stays private too.
+    if is_temporary_chat_id(chat_id):
+        return None
     chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
-    # Temporary and sub-agent chats have no saved folder; theirs comes with the request.
+    # Sub-agent chats have no saved folder; theirs comes with the request.
     folder_id = (chat and chat.folder_id) or metadata.get('folder_id')
     return folder_id if folder_id and await has_folder_write_access(user_id, folder_id) else None
 
@@ -1274,7 +1278,7 @@ async def manage_note(
     View, create, or update a note.
 
     view reads a note: its markdown content, pages, properties, links, and backlinks. Omit page_id to see the complete note and its page directory.
-    create makes a new standalone note from title and content, never a page inside an existing note. In a chat inside a folder, the note goes in that folder and everyone who can open the folder can see it; otherwise it is private.
+    create makes a new standalone note from title and content, never a page inside an existing note. In a saved chat inside a folder, the note goes in that folder and everyone who can open the folder can see it; otherwise it is private.
     update edits one existing page returned by view, replacing the whole markdown content, exact text, or character ranges. View the note before editing, and read again if it changes meanwhile.
     This tool cannot create, rename, or delete pages inside an existing note.
     Prefer "replace_text" when only part of the note changes. Supply either find or start/end, not both.
@@ -1694,7 +1698,7 @@ async def manage_canvas(
     When the user says "this" or "here", or asks about something on the canvas, view it before you answer: they may have drawn on it or selected something since you last looked.
     view returns every node and edge, what people changed since you last viewed it in this chat (who, and each changed field), and the ids the user has selected, so "change this" means the selection. Drawings and lines are described by what they touch, and on an image by which part of it they mark. It also returns people's comments, each with its replies and the id of the node it is on (or the x and y it is at).
     screenshot returns a picture of the whole canvas, or a close look at the area of the elements in ids. Use it to check how your changes look, to see images, or to read handwriting and sketches. It is exact while the canvas is open in the user's browser, and drawn from the saved canvas otherwise.
-    create makes a new canvas from title and optional operations. In a chat inside a folder, it goes in that folder and everyone who can open the folder can see it; otherwise it is private. update applies operations to an existing canvas. delete removes it.
+    create makes a new canvas from title and optional operations. In a saved chat inside a folder, it goes in that folder and everyone who can open the folder can see it; otherwise it is private. update applies operations to an existing canvas. delete removes it.
     Operations apply all or none, in order, and the result says what each one did. Ids are short strings; give your own (like "auth") to refer to them later in the same request.
     - {"action": "mermaid", "source": "flowchart TD\n A[Client] --> B{Auth?}"}: a Mermaid flowchart (graph) or sequenceDiagram becomes editable nodes and edges, laid out for you. Prefer this for diagrams.
     - {"action": "add_node", "node": {"id": "auth", "text": "Auth service", "shape": "rectangle", "color": "4"}}
@@ -1905,7 +1909,7 @@ async def manage_artifact(
     View, create, update or delete an artifact: a saved page or small app (tracker, dashboard, game, tool) the user keeps, shares and opens again.
 
     Use it when the user wants something to keep using. For a chart or explainer inside the answer, do not.
-    create makes a new artifact from title and operations. In a chat inside a folder, it goes in that folder and everyone who can open the folder can see it; otherwise it is private. view returns its files, tools and saved data, or one file's text with path. update applies operations, changes tools or title, or saves data. delete removes it. Every change to the page is kept as a version the user can go back to.
+    create makes a new artifact from title and operations. In a saved chat inside a folder, it goes in that folder and everyone who can open the folder can see it; otherwise it is private. view returns its files, tools and saved data, or one file's text with path. update applies operations, changes tools or title, or saves data. delete removes it. Every change to the page is kept as a version the user can go back to.
     Operations apply all or none, in order:
     - {"op": "put", "path": "index.html", "content": "<!doctype html>..."}: write a file. With "encoding": "base64" for a binary one.
     - {"op": "put", "source": "/home/user/app/dist"}: copy a folder from the chat's machine; path is where it goes, the top when left out. It replaces what was there. source may also be one machine file, or an uploaded file's /api/v1/files/.../content.
@@ -2078,7 +2082,7 @@ async def search_users(
 
 
 async def search_chats(
-    query: str,
+    query: str = '',
     count: int = 5,
     start_timestamp: Optional[int] = None,
     end_timestamp: Optional[int] = None,
@@ -2093,7 +2097,7 @@ async def search_chats(
     Exact phrase matches are preferred, and descriptive keyword queries are
     supported.
 
-    :param query: Exact phrase or descriptive keyword query to find matching previous chats
+    :param query: Phrase or keywords; empty lists recent chats
     :param count: Maximum number of results to return (default: 5)
     :param start_timestamp: Only include chats updated after this Unix timestamp (seconds)
     :param end_timestamp: Only include chats updated before this Unix timestamp (seconds)
@@ -2307,7 +2311,8 @@ async def send_message(
     """
     Send a message to another of the user's chats, a subagent or the lead agent. It reads the message between tool
     calls if it is working and wakes up if it is idle. A message you receive shows the chat it is from. Answer it only
-    if it asks for something; never send thanks or acknowledgements.
+    if it asks for something; never send thanks or acknowledgements. To answer a message, call this with the chat it
+    is from; a plain reply stays in this chat.
 
     :param chat_id: The ID of the chat
     :param message: The message. The other chat cannot see this one, so include what it needs
@@ -2454,7 +2459,7 @@ async def search_channel_messages(
     Search messages in channels the user is a member of, including thread replies.
     Helpful for finding prior team/channel discussion.
 
-    :param query: The search query to find matching messages
+    :param query: Exact text to find, so use one distinctive word
     :param count: Maximum number of results to return (default: 10)
     :param start_timestamp: Only include messages created after this Unix timestamp (seconds)
     :param end_timestamp: Only include messages created before this Unix timestamp (seconds)
@@ -2659,7 +2664,7 @@ async def search_knowledge_bases(
 
 
 async def search_knowledge_files(
-    query: str,
+    query: str = '',
     knowledge_id: Optional[str] = None,
     count: int = 5,
     skip: int = 0,
@@ -2672,7 +2677,7 @@ async def search_knowledge_files(
     When the model has attached knowledge, searches only within attached KBs and files.
     Helpful when looking for a specific document or file name.
 
-    :param query: The search query to find matching files by filename
+    :param query: Part of a filename; empty lists all files
     :param knowledge_id: Optional KB id to limit search to a specific knowledge base
     :param count: Maximum number of results to return (default: 5)
     :param skip: Number of results to skip for pagination (default: 0)
@@ -4442,7 +4447,7 @@ async def write_todos(
 # Model tools
 
 
-class ModelFields(BaseModel):
+class ModelFields(BaseModel, extra='forbid'):
     name: str | None = Field(None, description='Display name.')
     system: str | None = Field(
         None, description='Complete system prompt: role, task, audience, tone, output format and limits.'
@@ -4575,7 +4580,7 @@ async def manage_model(
         return JSONCodec.dumps({'error': getattr(error, 'detail', str(error))})
 
 
-class ToolFields(BaseModel):
+class ToolFields(BaseModel, extra='forbid'):
     name: str | None = Field(None, description='Display name.')
     description: str | None = Field(None, description='Short description of what the tool does.')
     content: str | None = Field(None, description='Complete Python source, without Markdown fences.')
@@ -4749,7 +4754,7 @@ async def _automation_action(action, metadata: dict, user_id: str, saved_tools: 
     return data
 
 
-class AutomationFields(BaseModel):
+class AutomationFields(BaseModel, extra='forbid'):
     name: str | None = Field(None, description='A short descriptive name.')
     action: AutomationActionForm | None = Field(
         None,
@@ -5179,6 +5184,8 @@ async def _match_assignee(folder, value: str, user) -> str | None:
         if not is_verified_user(user):
             raise ValueError('You cannot be assigned to this task')
         return user.id
+    if not folder:
+        raise ValueError(f'Give the folder to find "{value}" in')
     writers = await folder_user_ids(folder, 'write')
     if writers is None:
         result = await Users.get_users(
@@ -5234,7 +5241,7 @@ async def search_tasks(
     :param query: Words in the title, or a task number like "#12"; empty lists recent tasks
     :param folder: Folder name to search in; empty searches the chat's folder, or every folder outside one
     :param status: Status category to keep: backlog, todo, in_progress, waiting, done or canceled
-    :param assignee: "me" for tasks assigned to the user
+    :param assignee: Person's name or email, "me", or "none" for unassigned
     :param tag: Tag name to keep, like "bug"
     :param count: Maximum number of tasks to return (default: 10)
     :return: JSON list of tasks with number, folder, title, status, priority, assignee, due date and tags
@@ -5242,16 +5249,23 @@ async def search_tasks(
     if not __user__:
         return JSONCodec.dumps({'error': 'User context not available'})
     try:
+        from open_webui.models.folders import Folders
         from open_webui.models.tags import get_tag_id
         from open_webui.models.tasks import STATUS_GLYPHS, Tasks
 
+        status = (status or '').strip().lower()
+        if status and status not in STATUS_GLYPHS:
+            return JSONCodec.dumps({'error': f'status must be one of: {", ".join(STATUS_GLYPHS)}'})
         user, readable, folder_id, _ = await _task_context(__user__['id'], __chat_id__, folder)
-        categories = [status.strip()] if status and status.strip() in STATUS_GLYPHS else []
+        assignee_ids = None
+        if assignee and assignee.strip():
+            target = await Folders.get_folder_by_id(folder_id) if folder_id else None
+            assignee_ids = [await _match_assignee(target, assignee, user) or 'none']
         page = await Tasks.get_tasks(
             readable,
             folder_id=folder_id,
-            assignee_id=user.id if assignee.strip().lower() in ('me', 'myself') else None,
-            categories=categories,
+            assignee_ids=assignee_ids,
+            categories=[status] if status else None,
             tag_ids=[get_tag_id(tag)] if tag.strip() else None,
             search=query,
             limit=max(1, min(count, 50)),
@@ -5264,7 +5278,7 @@ async def search_tasks(
         return JSONCodec.dumps({'error': str(e)})
 
 
-class TaskFields(BaseModel):
+class TaskFields(BaseModel, extra='forbid'):
     title: str | None = Field(None, description='Short title.')
     description: str | None = Field(None, description='Details, in markdown; on update replaces the old ones.')
     status: str | None = Field(
@@ -5629,14 +5643,14 @@ async def search_calendar_events(
         return JSONCodec.dumps({'error': str(e)})
 
 
-class CalendarEventFields(BaseModel):
+class CalendarEventFields(BaseModel, extra='forbid'):
     title: str | None = Field(None, description='Event or reminder title, e.g. "Team standup", "Take medicine".')
     start: str | None = Field(None, description='Start in the user\'s local time, e.g. "2026-04-20 09:00".')
     end: str | None = Field(
         None, description="End in the user's local time; omit for reminders or point-in-time events."
     )
     description: str | None = Field(None, description='Description or notes.')
-    calendar_id: str | None = Field(None, description='Create only: the calendar to add it to; omit for the default.')
+    calendar_id: str | None = Field(None, description='The calendar it is in; omit on create for the default.')
     all_day: bool | None = Field(None, description='Whether it lasts all day.')
     location: str | None = Field(None, description='Location.')
     reminder_minutes: int | None = Field(
@@ -5678,9 +5692,10 @@ async def manage_calendar_event(
         return JSONCodec.dumps({'error': 'User context not available'})
 
     try:
-        from open_webui.models.access_grants import AccessGrants
+        from types import SimpleNamespace
+
         from open_webui.models.calendar import CalendarEventForm, CalendarEvents, CalendarEventUpdateForm, Calendars
-        from open_webui.models.groups import Groups
+        from open_webui.routers.calendar import _check_event_write_access
         from open_webui.utils.calendar import caldav_delete_event, caldav_save_event
 
         user_id = __user__.get('id')
@@ -5699,30 +5714,17 @@ async def manage_calendar_event(
                 if not default_cal:
                     return JSONCodec.dumps({'error': 'No calendars found. Cannot create event.'})
                 calendar_id = default_cal.id
-            cal = await Calendars.get_calendar_by_id(calendar_id)
-            if not cal:
-                return JSONCodec.dumps({'error': 'Calendar not found'})
         else:
             saved = await CalendarEvents.get_event_by_id(id) if id else None
             if not saved:
                 return JSONCodec.dumps({'error': 'Event not found'})
-            cal = await Calendars.get_calendar_by_id(saved.calendar_id)
-            if not cal:
-                return JSONCodec.dumps({'error': 'Access denied'})
+            calendar_id = saved.calendar_id
 
-        if cal.user_id != user_id and __user__.get('role') != 'admin':
-            user_group_ids = [g.id for g in await Groups.get_groups_by_member_id(user_id, include_inherited=True)]
-            if not await AccessGrants.has_access(
-                user_id=user_id,
-                resource_type='calendar',
-                resource_id=cal.id,
-                permission='write',
-                user_group_ids=set(user_group_ids),
-            ):
-                return JSONCodec.dumps({'error': 'Access denied to this calendar'})
-        source = (cal.data or {}).get('source')
-        if source and source.get('type') != 'caldav':
-            return JSONCodec.dumps({'error': 'This calendar is a read-only subscription'})
+        user = SimpleNamespace(**__user__)
+        await _check_event_write_access(calendar_id, user)
+        if method == 'update' and event.calendar_id and event.calendar_id != calendar_id:
+            # Moving it needs write access to the new calendar too.
+            await _check_event_write_access(event.calendar_id, user)
 
         if method == 'delete':
             await caldav_delete_event(saved)
@@ -5747,7 +5749,7 @@ async def manage_calendar_event(
                 # Default to 1 hour duration
                 end_ns = start_ns + 3_600_000_000_000
             form = CalendarEventForm(
-                calendar_id=cal.id,
+                calendar_id=calendar_id,
                 title=event.title,
                 description=event.description,
                 start_at=start_ns,
@@ -5763,6 +5765,7 @@ async def manage_calendar_event(
             result = await CalendarEvents.insert_new_event(user_id, form)
         else:
             update_fields = {
+                'calendar_id': event.calendar_id or None,
                 'title': event.title,
                 'description': event.description,
                 'start_at': start_ns,
@@ -5784,6 +5787,8 @@ async def manage_calendar_event(
             return JSONCodec.dumps({'error': f'Failed to {method} event'})
 
         return JSONCodec.dumps({'status': 'success', **_event_to_dict(result, tz)}, ensure_ascii=False)
+    except HTTPException as e:
+        return JSONCodec.dumps({'error': e.detail})
     except ValueError as e:
         return JSONCodec.dumps({'error': str(e)})
     except Exception as e:

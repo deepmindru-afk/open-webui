@@ -137,6 +137,7 @@ from open_webui.utils.misc import (
     get_reasoning_details,
     get_response_error_detail,
     get_system_message,
+    get_system_prompt_from_message,
     get_tool_results,
     is_empty_reply,
     is_raster_image_content_type,
@@ -2589,7 +2590,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     context_summary = None
     if (is_saved_chat_id(chat_id) or is_temporary_chat_id(chat_id)) and user_message_id:
         system_message = get_system_message(form_data.get('messages', []))
-        chat_system_prompt = get_content_from_message(system_message) if system_message else ''
+        chat_system_prompt = get_system_prompt_from_message(system_message) if system_message else ''
 
         try:
             # Filters and resumed tool calls must still receive compacted history.
@@ -3630,6 +3631,15 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
     tool_type = tool.get('type', '')
     if tool_type != 'mcp':
         allowed_params = tool.get('spec', {}).get('parameters', {}).get('properties', {})
+        unknown = [key for key in params if key not in allowed_params and not key.startswith('__')]
+        if unknown and tool_type == 'builtin':
+            # Dropping them would report success for something the tool never did.
+            tool_call['status'] = 'failed'
+            error = (
+                f'Error: {name} does not take {", ".join(unknown)}. '
+                f'Its arguments are: {", ".join(allowed_params) or "none"}.'
+            )
+            return params, error, tool, tool_type
         params = {key: value for key, value in params.items() if key in allowed_params}
     requires_approval = await requires_tool_approval(form_data, metadata, tool_call, tool, params)
     if (
