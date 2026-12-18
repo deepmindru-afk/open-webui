@@ -622,12 +622,10 @@
 
 		chatTitle = '';
 
-		const generatedTitle = await generateTitle(getAccessToken(), model, messages).catch(
-			(error) => {
-				toast.error(`${error}`);
-				return null;
-			}
-		);
+		const generatedTitle = await generateTitle(getAccessToken(), model, messages).catch((error) => {
+			toast.error(`${error}`);
+			return null;
+		});
 
 		if (generatedTitle) {
 			if (generatedTitle !== title) {
@@ -684,7 +682,7 @@
 	</div>
 
 	{#if updatedAt ?? createdAt}
-		<span class="sr-only">
+		<span id="sidebar-chat-time-{id}" class="sr-only">
 			{dayjs(((updatedAt ?? createdAt) as number) * 1000)
 				.locale(getDayjsLocale($i18n.language))
 				.fromNow()}
@@ -829,6 +827,7 @@
 					class="flex min-w-0 flex-1 items-center"
 					href="/c/{id}"
 					aria-label={chatTitle || title}
+					aria-describedby={(updatedAt ?? createdAt) ? `sidebar-chat-time-${id}` : undefined}
 					aria-current={id === $chatId ? 'page' : undefined}
 					on:click={selectChatHandler}
 					draggable="false"
@@ -859,6 +858,7 @@
 						href="/c/{id}"
 						data-sveltekit-keepfocus
 						aria-label={chatTitle || title}
+						aria-describedby={(updatedAt ?? createdAt) ? `sidebar-chat-time-${id}` : undefined}
 						aria-current={id === $chatId ? 'page' : undefined}
 						onpointerdown={pressChatHandler}
 						onclick={selectChatHandler}

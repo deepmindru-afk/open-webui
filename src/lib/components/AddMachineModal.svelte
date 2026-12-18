@@ -252,8 +252,7 @@
 		busy = true;
 		error = '';
 		try {
-			const type = (await verifyMachineConnection(getAccessToken(), { url, key, auth_type }))
-				.type;
+			const type = (await verifyMachineConnection(getAccessToken(), { url, key, auth_type })).type;
 			if (!type) throw new Error('Failed to connect to the machine');
 			serverType = type;
 			if (announce) toast.success($i18n.t('Server connection verified'));
@@ -762,6 +761,9 @@
 				{#if logs !== null}
 					<pre
 						bind:this={logsElement}
+						tabindex="0"
+						role="region"
+						aria-label={$i18n.t('Logs')}
 						class="mt-2 max-h-48 overflow-auto whitespace-pre rounded-lg bg-base-50 p-2 font-mono text-[0.6875rem] leading-relaxed text-base-600 dark:bg-base-850 dark:text-base-400">{logs ||
 							$i18n.t('No logs yet.')}</pre>
 				{/if}
@@ -803,7 +805,9 @@
 					</div>
 				{:else if packagesResult || managed?.warning}
 					<pre
-						role={packagesResult?.failed ? 'alert' : undefined}
+						tabindex="0"
+						role={packagesResult?.failed ? 'alert' : 'region'}
+						aria-label={$i18n.t('Output')}
 						class="max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs {packagesResult &&
 						!packagesResult.failed
 							? 'text-base-500'

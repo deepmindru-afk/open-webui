@@ -34,6 +34,13 @@
 	const { chatId: activeChatId, temporary } = getChatContext();
 
 	const i18n = getContext<any>('i18n');
+	// Dynamic keys for i18next-parser.
+	// $i18n.t('Restarting {{name}}…')
+	// $i18n.t('Stopping {{name}}…')
+	// $i18n.t('Starting {{name}}…')
+	// $i18n.t('{{name}} restarted')
+	// $i18n.t('{{name}} stopped')
+	// $i18n.t('{{name}} started')
 	export let selectedMachineId: Pick<Writable<string | null>, 'subscribe' | 'set'>;
 
 	const rowClass =
@@ -41,7 +48,7 @@
 	const headerButtonClass =
 		'p-0.5 rounded-md text-base-400 hover:text-base-600 dark:text-base-500 dark:hover:text-base-300 transition';
 	const moreClass =
-		'flex items-center opacity-0 pointer-events-none transition-opacity group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto group-focus-within/terminal:opacity-100 group-focus-within/terminal:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:pointer-events-auto';
+		'flex items-center opacity-0 pointer-events-none transition-opacity group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto group-focus-within/terminal:opacity-100 group-focus-within/terminal:pointer-events-auto';
 
 	export let show = false;
 	export let inMenu = false;

@@ -80,9 +80,9 @@ def challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
 
 
-async def throttle(request):
-    ip = request.client.host if request.client else 'unknown'
-    if await limiter.is_limited(getattr(request.app.state, 'redis', None), 'sessions:' + digest(ip)):
+async def throttle(request, key: str | None = None):
+    key = key or (request.client.host if request.client else 'unknown')
+    if await limiter.is_limited(getattr(request.app.state, 'redis', None), 'sessions:' + digest(key)):
         raise HTTPException(429, 'Too many login attempts. Try again shortly.')
 
 
@@ -183,7 +183,8 @@ async def refresh_browser(form: BrowserRefreshForm, request: Request, response: 
     if not token:
         # An ordinary visit to the sign-in page has no session to resume.
         return None
-    await throttle(request)
+    # Every page load renews, so limit each session rather than a shared address.
+    await throttle(request, (decode_token(token) or {}).get('sid'))
     result = await rotate_session(
         token, form.request_id, browser=True, browser_proof=form.proof, socket_id=form.socket_id
     )
@@ -252,8 +253,6 @@ async def authorize(session_id: UUID, request: Request, user=Depends(get_human_u
     await throttle(request)
     proof = await verify_proof(request.state.claims)
     direct_login = await is_direct_device_login(request, session_id, proof)
-    if not direct_login:
-        await confirm_session_proof(request, proof)
     row = await AuthSessions.get(str(session_id))
     authorization = row.data.get('authorization', {}) if row else {}
     if (
@@ -271,6 +270,10 @@ async def authorize(session_id: UUID, request: Request, user=Depends(get_human_u
         if not confirm or intent.get('sid') != sid:
             request.session['device_login'] = {**intent, 'sid': sid}
             raise HTTPException(403, {'code': 'confirm_device_login', 'name': row.data['name']})
+    elif not confirm:
+        raise HTTPException(403, {'code': 'confirm_device_login', 'name': row.data['name']})
+    else:
+        await confirm_session_proof(request, proof)
     code = create_token({'typ': 'session_code', 'id': user.id, 'sid': row.id, **proof}, dt.timedelta(seconds=60))
     if not await AuthSessions.change(
         row.id,

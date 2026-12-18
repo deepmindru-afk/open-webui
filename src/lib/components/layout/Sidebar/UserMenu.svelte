@@ -149,7 +149,10 @@
 	<slot />
 
 	<div slot="content">
-		<DropdownMenu className="{className} font-sans text-xs" {style}>
+		<DropdownMenu
+			className="{className} font-sans text-xs high-contrast:max-md:[&>div>button[role=menuitem]]:min-h-9 high-contrast:max-md:[&_.user-menu-row>button]:min-h-9 high-contrast:max-md:[&_.user-menu-row>a]:min-h-9"
+			{style}
+		>
 			{#if $user}
 				<div>
 					<button
@@ -232,7 +235,9 @@
 									<button
 										role="menuitem"
 										aria-label={$i18n.t('Clear status')}
-										class="flex size-5 items-center justify-center"
+										class="flex {($settings?.highContrastMode ?? false)
+											? 'size-6'
+											: 'size-5'} items-center justify-center"
 										type="button"
 										on:click={async (e) => {
 											e.preventDefault();

@@ -3693,7 +3693,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
     if tool_type in ('terminal', 'external') and isinstance(result, tuple) and len(result) == 2:
         body, headers = result
         if headers is None and isinstance(body, dict) and body.get('code') == 'tether_unavailable':
-            tool_call['execution_error'] = f"Error: {body['error']}"
+            tool_call['execution_error'] = f'Error: {body["error"]}'
             result = body
     tool_call['status'] = 'failed' if _is_tool_result_error(result) else 'completed'
     return params, result, tool, tool_type
@@ -4894,7 +4894,13 @@ async def streaming_chat_response_handler(response, ctx):
                         if match:
                             before_tag = item_text[: match.start()]
                             # A tag quoted in a code block or inline code is part of the answer
-                            if before_tag.count('```') % 2 or before_tag.rsplit('\n', 1)[-1].count('`') % 2:
+                            fence = None
+                            for marker, info in re.findall(r'^[ \t>]*(`{3,}|~{3,})(.*)$', before_tag, re.MULTILINE):
+                                if not fence and (marker[0] == '~' or '`' not in info):
+                                    fence = marker
+                                elif fence and marker[0] == fence[0] and len(marker) >= len(fence) and not info.strip():
+                                    fence = None
+                            if fence or before_tag.rsplit('\n', 1)[-1].count('`') % 2:
                                 continue
 
                             clear_scanned_length(item)
