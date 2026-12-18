@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getAccessToken } from '$lib/stores/session';
 	export let modelId: string | null = null;
 	import { getContext, tick } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -40,7 +41,7 @@
 	const headerButtonClass =
 		'p-0.5 rounded-md text-base-400 hover:text-base-600 dark:text-base-500 dark:hover:text-base-300 transition';
 	const moreClass =
-		'flex items-center opacity-0 pointer-events-none transition-opacity group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto group-focus-within/terminal:opacity-100 group-focus-within/terminal:pointer-events-auto';
+		'flex items-center opacity-0 pointer-events-none transition-opacity group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto group-focus-within/terminal:opacity-100 group-focus-within/terminal:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:pointer-events-auto';
 
 	export let show = false;
 	export let inMenu = false;
@@ -163,7 +164,7 @@
 		label: string,
 		show: (opened: { target: MachineTarget; label: string }) => void
 	) => {
-		const target = resolveMachineTarget(selector, systemMachines, localStorage.token ?? '', {
+		const target = resolveMachineTarget(selector, systemMachines, getAccessToken() ?? '', {
 			chatId: $activeChatId || null,
 			modelId: modelId
 		});
@@ -180,7 +181,7 @@
 			!isSavedChatId($activeChatId)
 		)
 			return;
-		const target = resolveMachineTarget(selector, systemMachines, localStorage.token ?? '', {
+		const target = resolveMachineTarget(selector, systemMachines, getAccessToken() ?? '', {
 			chatId: $activeChatId || null,
 			modelId: modelId
 		});
@@ -460,7 +461,7 @@
 			bind:machineContext
 			onSelect={async (path) => {
 				if (isSavedChatId(chatId)) {
-					await updateChatById(localStorage.token, chatId!, { working_directory: path });
+					await updateChatById(getAccessToken(), chatId!, { working_directory: path });
 				}
 			}}
 			disabled={disabled || locked}
