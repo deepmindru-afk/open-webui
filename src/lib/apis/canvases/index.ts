@@ -2,10 +2,13 @@ import { WEBUI_API_BASE_URL } from '$lib/constants';
 
 export type CanvasStroke = ([number, number] | [number, number, number])[];
 
+// Where on someone's machine a file came from. That person's canvas copies it again when it changes there.
+export type CanvasSource = { machine: string; path: string; user: string; version?: string };
+
 // Elements follow JSON Canvas (jsoncanvas.org) with our own fields: shapes, ink, refs and layout hints.
 export type CanvasNode = {
 	// A point is an arrow's free end.
-	type: 'text' | 'group' | 'drawing' | 'line' | 'ref' | 'point' | 'file';
+	type: 'text' | 'group' | 'drawing' | 'line' | 'ref' | 'point' | 'file' | 'html';
 	x?: number;
 	y?: number;
 	width?: number;
@@ -13,7 +16,7 @@ export type CanvasNode = {
 	// A JSON Canvas preset: '1' red, '2' orange, '3' yellow, '4' green, '5' cyan, '6' purple; or a hex color.
 	color?: string;
 	text?: string;
-	// A group's title, or an image's name.
+	// A group's or an HTML node's title, or a file's name.
 	label?: string;
 	shape?:
 		| 'rectangle'
@@ -29,9 +32,14 @@ export type CanvasNode = {
 		| 'sticky'
 		| 'lifeline'
 		| 'none';
-	ref?: { type: 'task' | 'note' | 'chat' | 'user'; id: string };
-	// An image's file id.
+	ref?: { type: 'task' | 'note' | 'chat' | 'user' | 'artifact'; id: string };
+	// The id of a file, or of an HTML node's page.
 	file?: string;
+	// The file's own name, which says how to preview it. An image has none: it is drawn as it is.
+	name?: string;
+	source?: CanvasSource;
+	// An HTML node's height is still to be fitted to its page.
+	fit?: boolean;
 	// A drawing's strokes, relative to x, y; the third number is how hard a pen pressed, from 0 to 1.
 	strokes?: CanvasStroke[];
 	// The one stroke of a line, or of a drawing from before drawings held several.

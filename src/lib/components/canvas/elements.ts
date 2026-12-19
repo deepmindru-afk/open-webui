@@ -19,6 +19,8 @@ export type Snap = {
 export type CanvasContext = {
 	canEdit: boolean;
 	refs: Readable<Record<string, CanvasRefState>>;
+	// The node that is selected, when it is the only one.
+	onlySelected: Readable<string | null>;
 	// Who else has each element selected.
 	others: Readable<Record<string, { name: string; color: string }[]>>;
 	// The element whose text is being edited.
@@ -34,6 +36,18 @@ export type CanvasContext = {
 	// Drawings a model just made, in the order they are being drawn; the first is under way.
 	reveals: Readable<string[]>;
 	revealed: (id: string) => void;
+	// A page was drawn: its height, or null when it can't say.
+	fitPage: (id: string, height: number | null) => void;
+	// Keeps an edited file: on the canvas, and where it is linked to. `before` is what the edit began from, and
+	// `accept` hears the new file's id just before the node gets it.
+	saveFile: (
+		id: string,
+		file: File,
+		before: ArrayBuffer,
+		accept: (file: string) => void
+	) => Promise<void>;
+	// Pictures of the live pages, which nothing outside their sandbox can see.
+	pictures: Map<string, () => Promise<Blob | string | null>>;
 	// Boxes joined by a selected arrow, which show their side dots.
 	joined: Readable<Set<string>>;
 	removeIds: (ids: string[]) => void;
@@ -73,6 +87,7 @@ export const colorOf = (userId: string): string => {
 	return colors[[...userId].reduce((sum, char) => sum + char.charCodeAt(0), 0) % colors.length];
 };
 
+export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 4;
 
 export const newId = () => uuidv4().replaceAll('-', '').slice(0, 8);
@@ -111,8 +126,22 @@ export const OUTLINES: Record<string, string> = {
 
 export const isInk = (node: CanvasNode) => node.type === 'drawing' || node.type === 'line';
 
+// Nodes people can use where they are: HTML on the canvas itself, an artifact, or the preview of a file.
+export const isLive = (node: CanvasNode) =>
+	node.type === 'html' || node.ref?.type === 'artifact' || (node.type === 'file' && !!node.name);
+
+// The room a file's preview gets when nobody says. Keep in step with file_size in utils/canvases.py.
+export const fileSize = (name: string) =>
+	/\.(mp3|wav|ogg|oga|flac|m4a|aac|wma|opus)$/i.test(name)
+		? { width: 360, height: 96 }
+		: /\.(pdf|docx)$/i.test(name)
+			? { width: 480, height: 620 }
+			: { width: 480, height: 360 };
+// Keep in step with ARTIFACT_SIZE in utils/canvases.py.
+export const ARTIFACT_SIZE = { width: 640, height: 480 };
+
 // Nodes that stand on their own place: arrows go around them, and the layout places them.
-const isBox = (node: CanvasNode) => ['text', 'ref', 'file'].includes(node.type);
+const isBox = (node: CanvasNode) => ['text', 'ref', 'file', 'html'].includes(node.type);
 
 const center = (node: CanvasNode) => ({
 	x: (node.x ?? 0) + (node.width ?? 0) / 2,
@@ -182,11 +211,13 @@ export const toFlowNode = (id: string, node: CanvasNode, previous?: Node, laysOu
 			? 'group'
 			: node.type === 'point'
 				? 'point'
-				: node.type === 'file'
-					? 'file'
-					: isInk(node)
-						? 'ink'
-						: 'shape';
+				: isLive(node)
+					? 'live'
+					: node.type === 'file'
+						? 'file'
+						: isInk(node)
+							? 'ink'
+							: 'shape';
 	const sized = type !== 'shape' || node.shape === 'lifeline';
 	return {
 		id,
@@ -215,9 +246,15 @@ export const toFlowNode = (id: string, node: CanvasNode, previous?: Node, laysOu
 			: {}),
 		// A point's x and y are its center.
 		...(type === 'point' ? { origin: [0.5, 0.5] as [number, number] } : {}),
-		// Groups sit under what they hold, and images under arrows and ink; free arrow ends sit over everything,
+		// Groups sit under what they hold, and images and pages under arrows and ink; free arrow ends sit over everything,
 		// to be grabbed.
-		zIndex: type === 'group' || type === 'file' ? -1 : type === 'ink' ? 1 : type === 'point' ? 2 : 0
+		zIndex: ['group', 'file', 'live'].includes(type)
+			? -1
+			: type === 'ink'
+				? 1
+				: type === 'point'
+					? 2
+					: 0
 	};
 };
 
@@ -565,7 +602,7 @@ export const refitInk = (node: CanvasNode, target?: CanvasNode): Partial<CanvasN
 	};
 };
 
-// The topmost image a drawing lies on, for it to follow.
+// The topmost image or page a drawing lies on, for it to follow.
 export const imageUnder = (
 	ink: CanvasNode,
 	nodes: Record<string, CanvasNode>
@@ -574,7 +611,7 @@ export const imageUnder = (
 	const image = Object.entries(nodes).findLast(([, node]) => {
 		const [left, top, across, down] = boxOf(node);
 		return (
-			node.type === 'file' &&
+			(node.type === 'file' || isLive(node)) &&
 			x >= left &&
 			y >= top &&
 			x + width <= left + across &&
@@ -650,7 +687,13 @@ export const toJsonCanvas = (
 				...(node.color ? { color: node.color } : {})
 			};
 			if (node.type === 'group') return { ...base, type: 'group', label: node.label ?? '' };
-			if (node.type === 'file') return { ...base, type: 'file', file: fileUrl(node.file) };
+			if (node.type === 'file' || node.type === 'html')
+				return {
+					...base,
+					type: 'file',
+					file: fileUrl(node.file),
+					...(node.name ? { name: node.name } : {})
+				};
 			const url = node.type === 'ref' ? refHref(node) : undefined;
 			if (url) return { ...base, type: 'link', url };
 			return { ...base, type: 'text', text: node.text ?? '' };
@@ -701,7 +744,12 @@ export const fromJsonCanvas = (
 		if (node.type === 'group') nodes[id] = { ...base, type: 'group', label: node.label ?? '' };
 		else if (node.type === 'file' && node.file)
 			// Still the address in the file: the canvas it is added to makes its own copy.
-			nodes[id] = { ...base, type: 'file', file: String(node.file) };
+			nodes[id] = {
+				...base,
+				type: 'file',
+				file: String(node.file),
+				name: typeof node.name === 'string' ? node.name : undefined
+			};
 		else
 			nodes[id] = {
 				...base,

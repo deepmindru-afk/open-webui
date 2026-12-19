@@ -2,14 +2,13 @@
 	import { getAccessToken } from '$lib/stores/session';
 	import type i18nType from '$lib/i18n';
 	import { getContext, onDestroy, onMount, setContext, tick } from 'svelte';
-	import { get, writable } from 'svelte/store';
+	import { get, derived, writable } from 'svelte/store';
 	import { toast } from 'svelte-sonner';
 	import * as Y from 'yjs';
 	import {
 		Background,
 		BackgroundVariant,
 		ConnectionMode,
-		Controls,
 		SvelteFlow,
 		useNodesInitialized,
 		useSvelteFlow,
@@ -22,30 +21,43 @@
 	// @ts-ignore file-saver ships without local typings in this repo.
 	import fileSaver from 'file-saver';
 
-	import { config, socket, theme, user } from '$lib/stores';
-	import { uploadFile } from '$lib/apis/files';
+	import { canUseArtifacts, config, machines, socket, theme, user } from '$lib/stores';
+	import { searchArtifacts } from '$lib/apis/artifacts';
+	import { deleteFileById, getFileContentById, uploadFile } from '$lib/apis/files';
+	import {
+		downloadFileBlob,
+		resolveMachineTarget,
+		uploadToMachine,
+		type FilesystemFile
+	} from '$lib/apis/machines';
 	import {
 		getCanvasRefs,
 		type Canvas,
 		type CanvasEdge,
 		type CanvasNode,
+		type CanvasSource,
 		type CanvasStroke
 	} from '$lib/apis/canvases';
 	import { convertHeicToJpeg, isHeicImage } from '$lib/utils';
 	import { CanvasSession, type CanvasPerson } from './session';
+	import { FileLinks } from './fileLinks';
 	import {
+		ARTIFACT_SIZE,
 		COLORS,
 		INK_WIDTH,
 		MAX_ZOOM,
+		MIN_ZOOM,
 		colorOf,
 		colorValue,
 		distanceToInk,
+		fileSize,
 		fromJsonCanvas,
 		imageUnder,
 		inkNode,
 		inkPath,
 		inkWidth,
 		isInk,
+		isLive,
 		layoutNodes,
 		needsPlace,
 		newId,
@@ -65,6 +77,15 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
+	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
+	import HomeWidgetPicker from '$lib/components/chat/Placeholder/HomeWidgetPicker.svelte';
+	import FitView from '$lib/components/icons/FitView.svelte';
+	import ArrowUpTray from '$lib/components/icons/ArrowUpTray.svelte';
+	import Server from '$lib/components/icons/Server.svelte';
+	import Document from '$lib/components/icons/Document.svelte';
+	import Cube from '$lib/components/icons/Cube.svelte';
+	import Minus from '$lib/components/icons/Minus.svelte';
+	import Plus from '$lib/components/icons/Plus.svelte';
 	import type { ResourceComment } from '$lib/apis/comments';
 	import type { CommentsRequest } from '$lib/components/comments/CommentsPanel.svelte';
 	import ArrowUturnLeft from '$lib/components/icons/ArrowUturnLeft.svelte';
@@ -73,6 +94,8 @@
 	import CanvasGroupNode from './CanvasGroupNode.svelte';
 	import CanvasInkNode from './CanvasInkNode.svelte';
 	import CanvasFileNode from './CanvasFileNode.svelte';
+	import CanvasLiveNode from './CanvasLiveNode.svelte';
+	import CanvasMachineFiles from './CanvasMachineFiles.svelte';
 	import CanvasEdgeComponent from './CanvasEdge.svelte';
 	import CanvasCursors from './CanvasCursors.svelte';
 	import CanvasComments from './CanvasComments.svelte';
@@ -115,12 +138,17 @@
 		group: CanvasGroupNode,
 		ink: CanvasInkNode,
 		file: CanvasFileNode,
+		live: CanvasLiveNode,
 		point: CanvasPointNode
 	};
 	const edgeTypes = { canvas: CanvasEdgeComponent, message: CanvasEdgeComponent };
 
 	const nodes = writable<Node[]>([]);
 	const edges = writable<Edge[]>([]);
+	const onlySelected = derived(nodes, ($nodes) => {
+		const selected = $nodes.filter((node) => node.selected);
+		return selected.length === 1 ? selected[0].id : null;
+	});
 	const refs = writable({});
 	const others = writable<Record<string, { name: string; color: string }[]>>({});
 	const editing = writable<string | null>(null);
@@ -147,7 +175,11 @@
 	let dashed = false;
 	// How many times its tool's own width a pen draws.
 	let widthScale = 1;
-	let imageInput: HTMLInputElement;
+	let fileInput: HTMLInputElement;
+	let showFileMenu = false;
+	// The machine whose files are being looked through.
+	let machineBrowsed: { id: string; name?: string } | null = null;
+	let showMachineFiles = false;
 	let colorInput: HTMLInputElement;
 	let container: HTMLDivElement;
 	let hovering = false;
@@ -299,9 +331,26 @@
 		});
 	};
 
+	// An HTML node without a height of its own takes its page's, once, so people can still resize it.
+	const unfittable = new Set<string>();
+	const fitPage: CanvasContext['fitPage'] = (id, height) => {
+		const node = session?.nodes.get(id);
+		if (!node?.fit || !ctx.canEdit) return;
+		if (!height) {
+			unfittable.add(id);
+			return;
+		}
+		transact(
+			() => session!.nodes.set(id, clean({ ...node, height: Math.round(height), fit: undefined })),
+			'layout'
+		);
+	};
+	const pictures: CanvasContext['pictures'] = new Map();
+
 	const ctx: CanvasContext = {
 		canEdit: !!canvas.write_access,
 		refs,
+		onlySelected,
 		others,
 		editing,
 		hoveredEdge,
@@ -313,6 +362,9 @@
 		snap,
 		reveals,
 		revealed: (id) => reveals.update((ids) => ids.filter((other) => other !== id)),
+		fitPage,
+		saveFile: (...edit) => saveFile(...edit),
+		pictures,
 		updateNode,
 		updateEdge,
 		open
@@ -350,7 +402,12 @@
 	const measure = () => {
 		if (!session || !ctx.canEdit) return;
 		const sizes: Record<string, { width: number; height: number }> = {};
-		for (const id of Object.keys(canvasNodes)) {
+		for (const [id, node] of Object.entries(canvasNodes)) {
+			if (node.type === 'html' && node.width && node.height) {
+				// A page waiting for a place is placed once its height is known.
+				if (!node.fit || unfittable.has(id)) sizes[id] = { width: node.width, height: node.height };
+				continue;
+			}
 			const measured = flow.getInternalNode(id)?.measured;
 			if (measured?.width && measured?.height)
 				sizes[id] = { width: Math.round(measured.width), height: Math.round(measured.height) };
@@ -387,8 +444,8 @@
 				!node.layout &&
 				node.type !== 'group' &&
 				!isInk(node) &&
-				// An image has its size from the start; one that lost it takes the picture's own.
-				(node.type !== 'file' || !node.width) &&
+				// An image or a page has its size from the start; one that lost it takes what it measures.
+				((node.type !== 'file' && !isLive(node)) || !node.width) &&
 				node.shape !== 'lifeline' &&
 				node.type !== 'point' &&
 				sizes[id] &&
@@ -748,54 +805,181 @@
 		applyStyle({ color: value });
 	};
 
-	// Images are uploaded to the canvas, so whoever can open it can see them.
+	// Files are uploaded to the canvas, so whoever can open it can see them.
 
-	const addImage = async (file: File, at: { x: number; y: number }) => {
-		const image = isHeicImage(file) ? await convertHeicToJpeg(file) : file;
+	const isImage = (file: File) => file.type.startsWith('image/') || isHeicImage(file);
+
+	const naturalSize = async (image: Blob) => {
 		const picture = new Image();
 		picture.src = URL.createObjectURL(image);
 		try {
 			await picture.decode();
+			return { width: picture.naturalWidth, height: picture.naturalHeight };
 		} finally {
 			URL.revokeObjectURL(picture.src);
 		}
-		const uploaded = await uploadFile(getAccessToken(), image, { canvas_id: canvas.id }, false);
+	};
+
+	// Centered here, a step aside from what was just put in that place.
+	const besideLast = (
+		center: { x: number; y: number },
+		size: { width: number; height: number }
+	) => {
+		let x = Math.round(center.x - size.width / 2);
+		let y = Math.round(center.y - size.height / 2);
+		const isTaken = () =>
+			Object.values(canvasNodes).some(
+				(node) =>
+					(node.file || isLive(node)) &&
+					Math.abs((node.x ?? 0) - x) < 20 &&
+					Math.abs((node.y ?? 0) - y) < 20
+			);
+		while (isTaken()) {
+			x += 40;
+			y += 40;
+		}
+		return { x, y };
+	};
+
+	// An image is drawn as it is; anything else, such as an image this browser can't read, gets a preview.
+	const addFile = async (
+		file: File,
+		at: { x: number; y: number },
+		source?: CanvasSource,
+		left?: number
+	) => {
+		const upload = isHeicImage(file) ? await convertHeicToJpeg(file) : file;
+		const natural = isImage(file) ? await naturalSize(upload).catch(() => null) : null;
+		const uploaded = await uploadFile(getAccessToken(), upload, { canvas_id: canvas.id }, false);
+		const { width, height } = natural ?? fileSize(upload.name);
 		// Full size, or as much as fits the view.
 		const zoom = flow.getZoom();
-		const scale = Math.min(
-			1,
-			container.clientWidth / zoom / picture.naturalWidth,
-			container.clientHeight / zoom / picture.naturalHeight
-		);
-		const width = Math.round(picture.naturalWidth * scale);
-		const height = Math.round(picture.naturalHeight * scale);
+		const scale = natural
+			? Math.min(1, container.clientWidth / zoom / width, container.clientHeight / zoom / height)
+			: 1;
 		return addNode({
 			type: 'file',
 			file: uploaded.id,
-			label: image.name,
-			x: Math.round(at.x - width / 2),
-			y: Math.round(at.y - height / 2),
-			width,
-			height
+			label: upload.name,
+			...(natural ? {} : { name: upload.name }),
+			...(source ? { source } : {}),
+			...(left === undefined
+				? besideLast(at, { width: width * scale, height: height * scale })
+				: { x: Math.round(left), y: Math.round(at.y - (height * scale) / 2) }),
+			width: Math.round(width * scale),
+			height: Math.round(height * scale)
 		});
 	};
 
-	const addImages = async (files: File[], at: { x: number; y: number }) => {
+	const addFiles = async (
+		files: (() => Promise<{ file: File; source?: CanvasSource }>)[],
+		at: { x: number; y: number }
+	) => {
 		tool = 'select';
-		for (const file of files) {
+		let left: number | undefined;
+		for (const read of files) {
 			try {
-				const id = await addImage(file, at);
-				const node = session!.nodes.get(id);
+				const { file, source } = await read();
+				const node = session!.nodes.get(await addFile(file, at, source, left));
 				// The next one goes beside it.
-				at = { x: at.x + (node?.width ?? 0), y: at.y };
+				if (node) left = node.x + node.width + 20;
 			} catch (error) {
 				toast.error(`${error}`);
 			}
 		}
 	};
 
-	const imagesIn = (data?: DataTransfer | null) =>
-		[...(data?.files ?? [])].filter((file) => file.type.startsWith('image/') || isHeicImage(file));
+	const localFiles = (files?: FileList | null) =>
+		[...(files ?? [])].map((file) => async () => ({ file }));
+
+	// Files dragged from the Files panel are on a machine, and stay linked to it.
+	type MachineFile = Pick<FilesystemFile, 'machine_id' | 'session_id' | 'path' | 'name'>;
+	const machineFiles = (items: MachineFile[]) =>
+		items.map((item) => async () => {
+			const target = targetOf(item.machine_id, item.session_id);
+			const result = target && (await downloadFileBlob(target, item.path));
+			if (!result) throw $i18n.t('Could not read file.');
+			return {
+				file: new File([result.blob], item.name, { type: result.blob.type }),
+				source: { machine: item.machine_id!, path: item.path, user: me.id }
+			};
+		});
+	const targetOf = (machine?: string | null, chatId?: string | null) =>
+		resolveMachineTarget(machine ?? null, $machines ?? [], getAccessToken(), { chatId });
+
+	const sameBytes = (a: ArrayBuffer | null | undefined, b: ArrayBuffer) => {
+		if (a?.byteLength !== b.byteLength) return false;
+		const [one, other] = [new Uint8Array(a), new Uint8Array(b)];
+		return one.every((byte, at) => byte === other[at]);
+	};
+
+	// Every change of a file is a new one. Of those made here, only the last is kept; the rest go once whoever was
+	// still loading them has them.
+	const replaced = new Set<string>();
+	const replaceFile = (id: string, changes: Partial<CanvasNode>) => {
+		const node: CanvasNode | undefined = session?.nodes.get(id);
+		if (!node) return;
+		transact(() => session!.nodes.set(id, clean({ ...node, ...changes })), 'layout');
+		if (!changes.file) return;
+		const old = node.file!;
+		if (replaced.delete(old))
+			setTimeout(() => {
+				if (Object.values(canvasNodes).some(({ file }) => file === old)) return;
+				deleteFileById(getAccessToken(), old).catch(() => {});
+			}, 10000);
+		replaced.add(changes.file);
+	};
+
+	// My linked files: copied again when they change on my machine, in the place they have here.
+	const links = new FileLinks(async ({ id, source }, blob, version) => {
+		const node: CanvasNode | undefined = session?.nodes.get(id);
+		if (!node?.file) return;
+		const now: Partial<CanvasNode> = { source: { ...source, version } };
+		const [before, after] = await Promise.all([
+			getFileContentById(node.file).catch(() => null),
+			blob.arrayBuffer()
+		]);
+		if (!sameBytes(before, after)) {
+			const file = new File([blob], source.path.split(/[\\/]/).pop()!, { type: blob.type });
+			// An image that is being written can't be read yet: the next change brings the whole of it.
+			const size = node.name ? null : await naturalSize(file);
+			now.file = (await uploadFile(getAccessToken(), file, { canvas_id: canvas.id }, false)).id;
+			if (size && node.width) now.height = Math.round((node.width * size.height) / size.width);
+		}
+		const latest: CanvasNode | undefined = session?.nodes.get(id);
+		// Unlinked, replaced or removed in the meantime.
+		if (latest?.file !== node.file || latest?.source?.path !== source.path) return;
+		replaceFile(id, now);
+	});
+
+	// An edit of a linked file goes to the machine as well, if it is mine and nothing changed there meanwhile.
+	const writeBack = async (source: CanvasSource, file: File, before: ArrayBuffer) => {
+		const target = source.user === me.id ? targetOf(source.machine) : null;
+		const there = target && (await downloadFileBlob(target, source.path));
+		if (!target || !there || !sameBytes(await there.blob.arrayBuffer(), before)) return false;
+		const name = source.path.split(/[\\/]/).pop()!;
+		const folder = source.path.slice(0, -name.length) || '/';
+		return !!(await uploadToMachine(target, folder, new File([file], name, { type: file.type })));
+	};
+
+	const saveFile: CanvasContext['saveFile'] = async (id, file, before, accept) => {
+		const source: CanvasSource | undefined = session?.nodes.get(id)?.source;
+		if (!ctx.canEdit) return;
+		const uploaded = await uploadFile(getAccessToken(), file, { canvas_id: canvas.id }, false);
+		const linked = source && (await writeBack(source, file, before));
+		// Both versions are kept: this one here, and the other where it is.
+		if (source && !linked)
+			toast.info($i18n.t('Saved on the canvas only. The file is no longer linked to its machine.'));
+		accept(uploaded.id);
+		replaceFile(id, { file: uploaded.id, ...(linked ? {} : { source: undefined }), ...stamp() });
+	};
+	$: if (synced && ctx.canEdit && $machines)
+		links.watch(
+			Object.entries(canvasNodes).flatMap(([id, { source }]) =>
+				source?.user === me.id ? [{ id, source }] : []
+			),
+			$machines
+		);
 
 	const viewCenter = () => {
 		const rect = container.getBoundingClientRect();
@@ -810,7 +994,10 @@
 
 	const isTyping = (target: EventTarget | null) =>
 		target instanceof HTMLElement &&
-		(target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+		(target.isContentEditable ||
+			['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+			// In a preview that is being used.
+			!!target.closest('.nokey'));
 
 	const onKeydown = (event: KeyboardEvent) => {
 		if (!hovering || isTyping(event.target)) return;
@@ -846,23 +1033,37 @@
 		}
 	};
 
-	// Pasting a link to a task, note or chat adds it with its live state; other text becomes a note on the canvas,
-	// and images go on it as they are.
+	let showArtifacts = false;
+	const findArtifacts = async (query: string) =>
+		(await searchArtifacts(getAccessToken(), { query })).items.map(({ id, title }) => ({
+			id,
+			name: title
+		}));
+
+	const addArtifact = (id: string) => {
+		const at = besideLast(viewCenter(), ARTIFACT_SIZE);
+		addNode({ type: 'ref', ref: { type: 'artifact', id }, ...at, ...ARTIFACT_SIZE });
+		tool = 'select';
+	};
+
+	// Pasting a link to a task, note, chat or artifact adds it with its live state; other text becomes a note on the canvas,
+	// and files go on it as they are.
 	const onPaste = (event: ClipboardEvent) => {
 		if (!hovering || isTyping(event.target) || !ctx.canEdit) return;
-		const images = imagesIn(event.clipboardData);
-		if (images.length) {
+		const files = localFiles(event.clipboardData?.files);
+		if (files.length) {
 			event.preventDefault();
-			addImages(images, viewCenter());
+			addFiles(files, viewCenter());
 			return;
 		}
 		const text = event.clipboardData?.getData('text/plain')?.trim();
 		if (!text) return;
 		event.preventDefault();
 		const { x, y } = viewCenter();
-		const link = text.match(/^(?:https?:\/\/[^/]+)?\/(tasks|notes|c)\/([\w-]+)\/?$/);
+		const link = text.match(/^(?:https?:\/\/[^/]+)?\/(tasks|notes|c|artifacts)\/([\w-]+)\/?$/);
 		const sameSite = !text.startsWith('http') || text.startsWith(location.origin);
-		if (link && sameSite) {
+		if (link && sameSite && link[1] === 'artifacts') addArtifact(link[2]);
+		else if (link && sameSite) {
 			const type = ({ tasks: 'task', notes: 'note', c: 'chat' } as const)[
 				link[1] as 'tasks' | 'notes' | 'c'
 			];
@@ -887,6 +1088,14 @@
 		);
 	};
 
+	const toDataUrl = (blob: Blob) =>
+		new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(reader.result as string);
+			reader.onerror = () => reject(reader.error);
+			reader.readAsDataURL(blob);
+		});
+
 	// The whole canvas at full size, wherever the view is, or a close look at the area some elements take up: only
 	// the copy html2canvas draws from changes.
 	const drawImage = async (ids?: string[]) => {
@@ -895,6 +1104,12 @@
 		reveals.set([]);
 		await tick();
 		await Promise.allSettled([...target.querySelectorAll('img')].map((image) => image.decode()));
+		// The live pages each draw their own.
+		const pages = await Promise.all(
+			[...pictures]
+				.filter(([id]) => !ids?.length || ids.includes(id))
+				.map(async ([id, draw]) => [id, await draw().catch(() => null)] as const)
+		);
 		const rects = [
 			...target.querySelectorAll(
 				ids?.length
@@ -933,11 +1148,21 @@
 			),
 			logging: false,
 			ignoreElements: (element) =>
-				element.classList.contains('svelte-flow__controls') ||
 				element.classList.contains('svelte-flow__background') ||
 				element.classList.contains('canvas-comments') ||
 				element.classList.contains('canvas-toolbar'),
-			onclone: (_, clone) => {
+			onclone: async (_, clone) => {
+				for (const [id, picture] of pages) {
+					const page = clone.querySelector(
+						`.svelte-flow__node[data-id="${CSS.escape(id)}"] :is(iframe, canvas)`
+					);
+					if (!picture || !page) continue;
+					const image = clone.ownerDocument.createElement('img');
+					image.src = typeof picture === 'string' ? picture : await toDataUrl(picture);
+					image.style.cssText = 'display: block; width: 100%; height: 100%;';
+					await image.decode().catch(() => {});
+					page.replaceWith(image);
+				}
 				clone.style.width = `${width}px`;
 				clone.style.height = `${height}px`;
 				clone.querySelector<HTMLElement>('.svelte-flow__viewport')!.style.transform =
@@ -984,14 +1209,23 @@
 				JSON.parse(await file.text()),
 				new Set([...Object.keys(canvasNodes), ...Object.keys(canvasEdges)])
 			);
-			// This canvas gets its own copy of each image; one that can't be read stays as its address.
+			// This canvas gets its own copy of each image and page; one that can't be read stays as its address.
 			for (const node of Object.values(parsed.nodes)) {
 				if (node.type !== 'file' || !node.file) continue;
 				try {
 					const res = await fetch(node.file);
 					const blob = await res.blob();
-					if (!res.ok || !blob.type.startsWith('image/')) throw new Error(res.statusText);
-					const copy = new File([blob], node.label || 'image', { type: blob.type });
+					// Another app's canvas names files in its own folders, and for those this site answers with its own
+					// page: only a file that was stored here can be more than an image.
+					const stored = /\/api\/v1\/files\/[^/]+\/content$/.test(
+						new URL(node.file, location.href).pathname
+					);
+					if (!res.ok || !(stored || blob.type.startsWith('image/')))
+						throw new Error(res.statusText);
+					if (blob.type.startsWith('text/html') && !node.name) node.type = 'html';
+					else if (!blob.type.startsWith('image/')) node.name ??= 'file';
+					const name = node.name || node.label || (node.type === 'html' ? 'page.html' : 'image');
+					const copy = new File([blob], name, { type: blob.type });
 					const metadata = { canvas_id: canvas.id };
 					node.file = (await uploadFile(getAccessToken(), copy, metadata, false)).id;
 				} catch {
@@ -1065,6 +1299,7 @@
 		if (session && ctx.canEdit && session.synced) {
 			transact(() => session!.selection.delete(me.id), 'presence');
 		}
+		links.close();
 		undoManager?.destroy();
 		session?.destroy();
 		window.removeEventListener('keydown', onKeydown);
@@ -1136,14 +1371,19 @@
 		if (people.length) session?.moveCursor(null);
 	}}
 	on:dragover={(event) => {
-		if (ctx.canEdit && event.dataTransfer?.types.includes('Files')) event.preventDefault();
+		const types = event.dataTransfer?.types;
+		if (ctx.canEdit && (types?.includes('Files') || types?.includes('application/x-machine-file')))
+			event.preventDefault();
 	}}
 	on:drop={(event) => {
-		const images = imagesIn(event.dataTransfer);
-		if (!ctx.canEdit || !images.length) return;
+		const onMachine = event.dataTransfer?.getData('application/x-machine-file');
+		const files = onMachine
+			? machineFiles(JSON.parse(onMachine))
+			: localFiles(event.dataTransfer?.files);
+		if (!ctx.canEdit || !files.length) return;
 		event.preventDefault();
 		event.stopPropagation();
-		addImages(images, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+		addFiles(files, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
 	}}
 	on:pointermove={(event) => {
 		const rect = container.getBoundingClientRect();
@@ -1212,7 +1452,7 @@
 		{edgeTypes}
 		{colorMode}
 		connectionMode={ConnectionMode.Loose}
-		minZoom={0.05}
+		minZoom={MIN_ZOOM}
 		maxZoom={MAX_ZOOM}
 		nodesDraggable={ctx.canEdit && tool === 'select'}
 		elementsSelectable={tool !== 'hand'}
@@ -1256,7 +1496,6 @@
 			if (ctx.canEdit && event.detail.event.detail === 2) editing.set(event.detail.edge.id);
 		}}
 	>
-		<Controls showLock={false} position="bottom-right" />
 		<Background variant={BackgroundVariant.Dots} />
 
 		{#if commentsEnabled}
@@ -1269,7 +1508,7 @@
 			/>
 		{/if}
 
-		<!-- Over the board but under the zoom buttons, so they work with any tool. -->
+		<!-- Over the board but under the toolbar, so its zoom buttons work with any tool. -->
 		{#if drawingTool}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div
@@ -1365,9 +1604,19 @@
 
 	<CanvasCursors {people} {cursors} />
 
-	{#if ctx.canEdit || commentsEnabled}
+	{#if showMachineFiles && machineBrowsed}
+		<CanvasMachineFiles
+			bind:show={showMachineFiles}
+			machine={machineBrowsed}
+			onPick={(file) => addFiles(machineFiles([file]), viewCenter())}
+		/>
+	{/if}
+
+	<div
+		class="canvas-toolbar absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-0.5 rounded-xl border border-base-100 bg-base-0/90 p-1 backdrop-blur dark:border-base-850 dark:bg-base-950/90"
+	>
 		<div
-			class="canvas-toolbar absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-8.5rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto scrollbar-none rounded-xl border border-base-100 bg-base-0/90 p-1 backdrop-blur dark:border-base-850 dark:bg-base-950/90"
+			class="flex min-w-0 items-center gap-0.5 overflow-x-auto scrollbar-none"
 			on:wheel={(e) => {
 				if (e.deltaY !== 0) {
 					e.preventDefault();
@@ -1427,27 +1676,82 @@
 					{activeClass}
 				/>
 
-				<Tooltip content={$i18n.t('Image')}>
-					<button
-						type="button"
-						class="{buttonClass} {idleClass}"
-						aria-label={$i18n.t('Image')}
-						on:click={() => imageInput.click()}
-					>
-						<CanvasToolIcon name="image" />
-					</button>
-				</Tooltip>
+				{#if $machines?.length}
+					<Dropdown bind:show={showFileMenu} side="top" align="center" sideOffset={8} closeOnSelect>
+						<Tooltip content={$i18n.t('File')}>
+							<button
+								type="button"
+								class="{buttonClass} {showFileMenu ? activeClass : idleClass}"
+								aria-label={$i18n.t('File')}
+							>
+								<Document className="size-3.5" />
+							</button>
+						</Tooltip>
+						<DropdownMenu slot="content" className="w-48">
+							<button type="button" on:click={() => fileInput.click()}>
+								<ArrowUpTray />
+								{$i18n.t('Upload Files')}
+							</button>
+							{#each $machines as machine (machine.id)}
+								<button
+									type="button"
+									on:click={() => {
+										machineBrowsed = machine;
+										showMachineFiles = true;
+									}}
+								>
+									<Server />
+									<span class="truncate" dir="auto">{machine.name || $i18n.t('Machine')}</span>
+								</button>
+							{/each}
+						</DropdownMenu>
+					</Dropdown>
+				{:else}
+					<Tooltip content={$i18n.t('File')}>
+						<button
+							type="button"
+							class="{buttonClass} {idleClass}"
+							aria-label={$i18n.t('File')}
+							on:click={() => fileInput.click()}
+						>
+							<Document className="size-3.5" />
+						</button>
+					</Tooltip>
+				{/if}
 				<input
-					bind:this={imageInput}
+					bind:this={fileInput}
 					type="file"
-					accept="image/*"
 					multiple
 					hidden
 					on:change={() => {
-						addImages([...(imageInput.files ?? [])], viewCenter());
-						imageInput.value = '';
+						addFiles(localFiles(fileInput.files), viewCenter());
+						fileInput.value = '';
 					}}
 				/>
+
+				{#if $canUseArtifacts}
+					<Dropdown bind:show={showArtifacts} side="top" align="center" sideOffset={8}>
+						<Tooltip content={$i18n.t('Artifact')}>
+							<button
+								type="button"
+								class="{buttonClass} {showArtifacts ? activeClass : idleClass}"
+								aria-label={$i18n.t('Artifact')}
+							>
+								<Cube className="size-3.5" strokeWidth="1.5" />
+							</button>
+						</Tooltip>
+						<DropdownMenu slot="content" className="w-60 max-w-[calc(100vw-2rem)]">
+							<HomeWidgetPicker
+								placeholder={$i18n.t('Search artifacts')}
+								search={findArtifacts}
+								onPick={(id) => {
+									showArtifacts = false;
+									addArtifact(id);
+								}}
+							/>
+						</DropdownMenu>
+					</Dropdown>
+				{/if}
 
 				<div class="mx-1 h-5 w-px shrink-0 bg-base-100 dark:bg-base-800"></div>
 
@@ -1594,7 +1898,42 @@
 				</Tooltip>
 			{/if}
 		</div>
-	{/if}
+
+		<!-- Zoom stays in reach when the tools are wider than the canvas and scroll. -->
+		<div class="mx-1 h-5 w-px shrink-0 bg-base-100 dark:bg-base-800"></div>
+		<Tooltip content={$i18n.t('Zoom out')}>
+			<button
+				type="button"
+				class="{buttonClass} {idleClass}"
+				aria-label={$i18n.t('Zoom out')}
+				disabled={$viewport.zoom <= MIN_ZOOM}
+				on:click={() => flow.zoomOut({ duration: 150 })}
+			>
+				<Minus className="size-3.5" strokeWidth="1.5" />
+			</button>
+		</Tooltip>
+		<Tooltip content={$i18n.t('Zoom in')}>
+			<button
+				type="button"
+				class="{buttonClass} {idleClass}"
+				aria-label={$i18n.t('Zoom in')}
+				disabled={$viewport.zoom >= MAX_ZOOM}
+				on:click={() => flow.zoomIn({ duration: 150 })}
+			>
+				<Plus className="size-3.5" strokeWidth="1.5" />
+			</button>
+		</Tooltip>
+		<Tooltip content={$i18n.t('Fit to view')}>
+			<button
+				type="button"
+				class="{buttonClass} {idleClass}"
+				aria-label={$i18n.t('Fit to view')}
+				on:click={() => flow.fitView({ duration: 200, maxZoom: 1 })}
+			>
+				<FitView className="size-3.5" strokeWidth="1.5" />
+			</button>
+		</Tooltip>
+	</div>
 </div>
 
 <style>
@@ -1621,6 +1960,8 @@
 	}
 	/* Corners resize; the outline shows what is selected. */
 	.canvas-board :global(.svelte-flow__resize-control.handle) {
+		/* Over a live page, which would take the half of it that lies inside. */
+		z-index: 1;
 		width: 8px;
 		height: 8px;
 		border-radius: 2px;
@@ -1646,10 +1987,6 @@
 	/* Handles and resize corners stay usable on nodes that otherwise let clicks through. */
 	.canvas-board :global(.svelte-flow__resize-control),
 	.canvas-board :global(.svelte-flow__handle) {
-		pointer-events: all;
-	}
-	/* xyflow turns its panels off during a box selection and, with selectionOnDrag, never back on. */
-	.canvas-board :global(.svelte-flow__controls-button) {
 		pointer-events: all;
 	}
 	.canvas-board :global(.canvas-point-handle) {
