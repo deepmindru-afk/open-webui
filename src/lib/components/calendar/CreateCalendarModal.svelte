@@ -217,9 +217,15 @@
 			<!-- Color -->
 			<div>
 				<div class="mb-1 text-xs text-base-500">{$i18n.t('Color')}</div>
-				<div class="flex items-center gap-2 flex-wrap">
+				<div
+					class="flex items-center gap-2 flex-wrap"
+					role="radiogroup"
+					aria-label={$i18n.t('Color')}
+				>
 					{#each PRESET_COLORS as c}
 						<button
+							role="radio"
+							aria-checked={color === c}
 							class="size-6 rounded-full transition-all border-2 {color === c
 								? 'border-base-800 dark:border-base-0 scale-110'
 								: 'border-transparent hover:scale-110'}"
@@ -275,6 +281,7 @@
 								class="shrink-0 text-xs text-base-500 transition hover:text-base-700 disabled:opacity-60 dark:text-base-400 dark:hover:text-base-200"
 								type="button"
 								disabled={loading}
+								aria-expanded={changingPassword}
 								on:click={() => (changingPassword = !changingPassword)}
 							>
 								{$i18n.t('Change password')}
