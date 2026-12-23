@@ -113,9 +113,9 @@
 <Modal ariaLabel={title ?? $i18n.t('Input Variables')} bind:show size="md">
 	<div>
 		<div class=" flex justify-between dark:text-base-300 px-4 pt-3 pb-1">
-			<div class=" text-sm font-medium self-center">
+			<h2 class=" text-sm font-medium self-center">
 				{title ?? $i18n.t('Input Variables')}
-			</div>
+			</h2>
 			<button
 				aria-label={$i18n.t('Close')}
 				class="self-center rounded-lg py-1 text-base-500 transition hover:text-base-700 dark:text-base-400 dark:hover:text-base-200 px-0"
@@ -200,6 +200,7 @@
 														<input
 															type="text"
 															class="flex-1 py-1 text-sm dark:text-base-300 bg-transparent outline-hidden"
+															aria-label={getVariableLabel(variable)}
 															placeholder={$i18n.t('Enter value (true/false)')}
 															bind:value={variableValues[variable]}
 															autocomplete="off"
@@ -225,6 +226,7 @@
 														<input
 															type="text"
 															class="flex-1 py-2 text-sm dark:text-base-300 bg-transparent outline-hidden"
+															aria-label={getVariableLabel(variable)}
 															placeholder={$i18n.t('Enter hex color (e.g. #FF0000)')}
 															bind:value={variableValues[variable]}
 															autocomplete="off"
@@ -301,6 +303,7 @@
 														<input
 															type="text"
 															class=" py-1 text-sm dark:text-base-300 bg-transparent outline-hidden text-end"
+															aria-label={getVariableLabel(variable)}
 															placeholder={$i18n.t('Enter value')}
 															bind:value={variableValues[variable]}
 															autocomplete="off"
@@ -377,6 +380,7 @@
 														<input
 															type="text"
 															class=" w-full py-1 text-start text-sm dark:text-base-300 bg-transparent outline-hidden"
+															aria-label={getVariableLabel(variable)}
 															placeholder={$i18n.t('Enter coordinates (e.g. 51.505, -0.09)')}
 															bind:value={variableValues[variable]}
 															autocomplete="off"

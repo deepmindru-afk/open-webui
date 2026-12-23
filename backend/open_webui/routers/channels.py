@@ -61,7 +61,7 @@ from open_webui.utils.apps import (
     send_app_mention,
 )
 from open_webui.utils.auth import get_admin_user, get_verified_user, get_verified_user_by_id, is_verified_user
-from open_webui.utils.channels import extract_mentions, replace_mentions
+from open_webui.utils.channels import extract_mentions, get_user_ids_with_channels_permission, replace_mentions
 from open_webui.utils.files import FILE_CONTENT_URL_PATTERN, get_image_base64_from_file_id
 from open_webui.utils.models import (
     get_all_models,
@@ -1036,7 +1036,7 @@ async def get_channel_messages(
 
         channel_member = await Channels.join_channel(id, user.id, db=db)  # Ensure user is a member of the channel
 
-    message_list = await Messages.get_messages_by_channel_id(id, skip, limit, db=db)
+    message_list = await Messages.get_messages_by_channel_id(id, skip, min(max(limit, 1), 100), db=db)
 
     if not message_list:
         return []
@@ -1157,11 +1157,12 @@ async def send_notification(request, channel, message, active_user_ids, db=None)
         users = await Users.get_users_by_user_ids(list(members), db=db)
     else:
         users = await get_channel_users_with_access(channel, 'read', db=db)
+    user_ids_with_permission = await get_user_ids_with_channels_permission(list(members))
     mentioned_user_ids = {m['id'] for m in extract_mentions(message.content) if m['id_type'] == 'U'}
     url = f'{webui_url}/channels/{channel.id}'
 
     for u in users:
-        if not is_verified_user(u):
+        if not is_verified_user(u) or (u.role != 'admin' and u.id not in user_ids_with_permission):
             continue
         member = members.get(u.id)
         if member and member.is_channel_muted and u.id not in mentioned_user_ids:
@@ -1570,7 +1571,7 @@ async def new_message_handler(request: Request, id: str, form_data: MessageForm,
                             'message_id': parent_message.id,
                             'data': {
                                 'type': 'message:reply',
-                                'data': parent_message.model_dump(),
+                                'data': parent_message.model_dump(exclude={'content', 'data', 'reactions'}),
                             },
                             'user': UserNameResponse(**user.model_dump()).model_dump(),
                             'channel': channel.model_dump(),
@@ -2149,7 +2150,7 @@ async def delete_message_by_id(
                         'message_id': parent_message.id,
                         'data': {
                             'type': 'message:reply',
-                            'data': parent_message.model_dump(),
+                            'data': parent_message.model_dump(exclude={'content', 'data', 'reactions'}),
                         },
                         'user': UserNameResponse(**user.model_dump()).model_dump(),
                         'channel': channel.model_dump(),
