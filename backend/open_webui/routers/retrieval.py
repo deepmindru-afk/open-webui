@@ -720,6 +720,7 @@ async def get_rag_config(request: Request, user=Depends(get_admin_user)):
         'RAG_EXTERNAL_RERANKER_TIMEOUT': config['rag.external_reranker_timeout'],
         # Chunking settings
         'TEXT_SPLITTER': config['rag.text_splitter'],
+        'TIKTOKEN_ENCODING_NAME': config['rag.tiktoken_encoding_name'],
         'RAG_TOKENIZER_MODEL': config['rag.tokenizer_model'],
         'ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER': config['rag.enable_markdown_header_text_splitter'],
         'CHUNK_SIZE': config['rag.chunk_size'],
@@ -767,6 +768,9 @@ async def get_rag_config(request: Request, user=Depends(get_admin_user)):
             'BOCHA_SEARCH_API_KEY': config['web.search.bocha_search_api_key'],
             'SERPSTACK_API_KEY': config['web.search.serpstack_api_key'],
             'SERPSTACK_HTTPS': config['web.search.serpstack_https'],
+            'AZURE_AI_SEARCH_API_KEY': config['web.search.azure_ai_search_api_key'],
+            'AZURE_AI_SEARCH_ENDPOINT': config['web.search.azure_ai_search_endpoint'],
+            'AZURE_AI_SEARCH_INDEX_NAME': config['web.search.azure_ai_search_index_name'],
             'SERPER_API_KEY': config['web.search.serper_api_key'],
             'SERPHOUSE_API_KEY': config['web.search.serphouse_api_key'],
             'SERPHOUSE_DOMAIN': config['web.search.serphouse_domain'],
@@ -851,6 +855,9 @@ class WebConfig(BaseModel):
     BOCHA_SEARCH_API_KEY: str | None = None
     SERPSTACK_API_KEY: str | None = None
     SERPSTACK_HTTPS: bool | None = None
+    AZURE_AI_SEARCH_API_KEY: str | None = None
+    AZURE_AI_SEARCH_ENDPOINT: str | None = None
+    AZURE_AI_SEARCH_INDEX_NAME: str | None = None
     SERPER_API_KEY: str | None = None
     SERPHOUSE_API_KEY: str | None = None
     SERPHOUSE_DOMAIN: str | None = None
@@ -976,6 +983,7 @@ class ConfigForm(BaseModel):
 
     # Chunking settings
     TEXT_SPLITTER: str | None = None
+    TIKTOKEN_ENCODING_NAME: str | None = None
     RAG_TOKENIZER_MODEL: str | None = None
     ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER: bool | None = None
     CHUNK_SIZE: int | None = None
@@ -1052,6 +1060,14 @@ async def update_rag_config(request: Request, form_data: ConfigForm, user=Depend
     }
     if form_data.RAG_TOKENIZER_MODEL is not None:
         updates['rag.tokenizer_model'] = form_data.RAG_TOKENIZER_MODEL.strip()
+    if form_data.TIKTOKEN_ENCODING_NAME is not None:
+        encoding_name = form_data.TIKTOKEN_ENCODING_NAME.strip() or config['rag.tiktoken_encoding_name']
+        if (
+            encoding_name != config['rag.tiktoken_encoding_name']
+            and encoding_name not in tiktoken.list_encoding_names()
+        ):
+            raise HTTPException(400, 'Unknown Tiktoken encoding.')
+        updates['rag.tiktoken_encoding_name'] = encoding_name
     if form_data.RAG_RERANKING_MODEL is not None:
         updates['rag.reranking_model'] = form_data.RAG_RERANKING_MODEL.strip()
     if form_data.RAG_EXTERNAL_RERANKER_URL is not None:
@@ -1175,6 +1191,7 @@ async def update_rag_config(request: Request, form_data: ConfigForm, user=Depend
         'RAG_EXTERNAL_RERANKER_TIMEOUT': config['rag.external_reranker_timeout'],
         # Chunking settings
         'TEXT_SPLITTER': config['rag.text_splitter'],
+        'TIKTOKEN_ENCODING_NAME': config['rag.tiktoken_encoding_name'],
         'RAG_TOKENIZER_MODEL': config['rag.tokenizer_model'],
         'CHUNK_SIZE': config['rag.chunk_size'],
         'CHUNK_MIN_SIZE_TARGET': config['rag.chunk_min_size_target'],
@@ -1222,6 +1239,9 @@ async def update_rag_config(request: Request, form_data: ConfigForm, user=Depend
             'BOCHA_SEARCH_API_KEY': config['web.search.bocha_search_api_key'],
             'SERPSTACK_API_KEY': config['web.search.serpstack_api_key'],
             'SERPSTACK_HTTPS': config['web.search.serpstack_https'],
+            'AZURE_AI_SEARCH_API_KEY': config['web.search.azure_ai_search_api_key'],
+            'AZURE_AI_SEARCH_ENDPOINT': config['web.search.azure_ai_search_endpoint'],
+            'AZURE_AI_SEARCH_INDEX_NAME': config['web.search.azure_ai_search_index_name'],
             'SERPER_API_KEY': config['web.search.serper_api_key'],
             'SERPHOUSE_API_KEY': config['web.search.serphouse_api_key'],
             'SERPHOUSE_DOMAIN': config['web.search.serphouse_domain'],

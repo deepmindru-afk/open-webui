@@ -13,6 +13,7 @@
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { announce } from '$lib/utils/announce';
 
 	const i18n = getContext('i18n');
 
@@ -200,6 +201,7 @@
 			postToOpener({ type: 'sync:complete' });
 			syncing = false;
 			completed = true;
+			announce($i18n.t('Sync Complete!'));
 		} catch (err: any) {
 			handleError(err?.message || 'An unexpected error occurred');
 		}
@@ -331,6 +333,12 @@
 	className="bg-base-0 dark:bg-base-900 rounded-3xl"
 >
 	<div class="w-full">
+		<div class="sr-only" aria-live="polite" aria-atomic="true">
+			{error
+				? errorMessage || $i18n.t('There was an error syncing your stats. Please try again.')
+				: ''}
+		</div>
+
 		{#if completed}
 			<div class="px-4 py-4">
 				<div class="text-sm font-medium mb-1">{$i18n.t('Sync Complete!')}</div>

@@ -341,6 +341,8 @@
 		class="relative flex max-h-[85dvh] flex-col font-normal text-[0.8125rem] text-base-700 dark:text-base-100"
 		on:keydown={keydown}
 	>
+		<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 		<div class="flex h-11 shrink-0 items-center gap-2 px-3">
 			<Search className="size-3.5 shrink-0 text-base-500 dark:text-base-400" strokeWidth="2" />
 			<input
@@ -407,7 +409,7 @@
 				{#if sharing !== 'all'}<button
 						class="{quietButton} !h-[1.375rem] bg-base-50/60 dark:bg-base-800/40"
 						on:click={() => (sharing = 'all')}
-						aria-label={$i18n.t('Remove sharing filter')}
+						aria-label={`${$i18n.t('Remove sharing filter')}: ${$i18n.t(sharing === 'mine' ? 'Created by you' : 'Shared with you')}`}
 						>{$i18n.t(sharing === 'mine' ? 'Created by you' : 'Shared with you')}<XMark
 							className="size-2.5"
 						/></button
@@ -415,7 +417,7 @@
 				{#if scope}<button
 						class="{quietButton} !h-[1.375rem] max-w-48 bg-base-50/60 dark:bg-base-800/40"
 						on:click={() => (scope = '')}
-						aria-label={$i18n.t('Remove location filter')}
+						aria-label={`${$i18n.t('Remove location filter')}: ${scopeName}`}
 						><span class="truncate">{scopeName}</span><XMark
 							className="size-2.5 shrink-0"
 						/></button
@@ -596,7 +598,7 @@
 					>
 				</div>
 				<div class="sr-only" aria-live="polite" aria-atomic="true">
-					{#if query.trim() && !loading}
+					{#if query.trim() && !loading && !error}
 						{results.length === 0
 							? $i18n.t('No results found')
 							: results.length === 1
@@ -663,7 +665,6 @@
 					</div>{/if}
 				{#if error}<div
 						class="m-auto px-5 py-6 text-center text-xs text-base-500 dark:text-base-400"
-						role="alert"
 					>
 						<p>{error}</p>
 						<button

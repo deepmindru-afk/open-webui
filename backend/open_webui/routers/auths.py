@@ -85,7 +85,7 @@ from open_webui.utils.auth import (
 )
 from open_webui.utils.groups import apply_default_group_assignment
 from open_webui.utils.json_codec import JSONCodec
-from open_webui.utils.mfa import MFA_CONFIG_KEYS, MfaConfigForm, get_mfa_config, limit_account, update_mfa_config
+from open_webui.utils.mfa import MFA_CONFIG_KEYS, MfaConfigForm, get_mfa_config, limit_password, update_mfa_config
 from open_webui.utils.misc import validate_email_format
 from open_webui.utils.rate_limit import RateLimiter
 from open_webui.utils.sessions import (
@@ -127,6 +127,7 @@ ADMIN_CONFIG_KEYS = {
     'ADMIN_EMAIL': 'auth.admin.email',
     'WEBUI_URL': 'webui.url',
     'ENABLE_LOGIN_FORM': 'ui.enable_login_form',
+    'ENABLE_PASSWORD_CHANGE_FORM': 'ui.enable_password_change_form',
     'ENABLE_SIGNUP': 'ui.enable_signup',
     'ENABLE_API_KEYS': 'auth.enable_api_keys',
     'ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS': 'auth.api_key.endpoint_restrictions',
@@ -165,6 +166,10 @@ ADMIN_CONFIG_KEYS = {
     'ENABLE_CALENDAR_CALDAV': 'calendar.caldav.enable',
     'ENABLE_MEMORIES': 'memories.enable',
     'ENABLE_MEMORY_SYSTEM_CONTEXT': 'memories.system_context.enable',
+    'ENABLE_MEMORY_BACKGROUND_REVIEW': 'memories.background_review.enable',
+    'MEMORIES_REVIEW_INTERVAL_TURNS': 'memories.review_interval_turns',
+    'MEMORIES_USER_CHAR_LIMIT': 'memories.user_char_limit',
+    'MEMORIES_CONTEXT_CHAR_LIMIT': 'memories.context_char_limit',
     'ENABLE_SKILL_LAZY_LOADING': 'skills.lazy_loading.enable',
     'SKILL_CONTENT_MAX_CHARS': 'skills.content_max_chars',
     'SKILL_PREVIEW_MAX_CHARS': 'skills.preview_max_chars',
@@ -522,7 +527,7 @@ async def authenticate_ldap(request, form_data, db, *, expected_user_id=None):
             attributes=search_attributes,
         )
         if not search_success or not connection_app.entries:
-            raise HTTPException(400, detail='User not found in the LDAP server')
+            raise Exception('User not found in the LDAP server')
 
         entry = connection_app.entries[0]
         entry_username = entry[f'{LDAP_ATTRIBUTE_FOR_USERNAME}'].value
@@ -540,7 +545,7 @@ async def authenticate_ldap(request, form_data, db, *, expected_user_id=None):
 
         # TODO: support multiple emails if LDAP returns a list
         if not email:
-            raise HTTPException(400, 'User does not have a valid email address.')
+            email = ''
         elif isinstance(email, str):
             email = email.lower()
         elif isinstance(email, list):
@@ -598,10 +603,7 @@ async def authenticate_ldap(request, form_data, db, *, expected_user_id=None):
             )
 
         if username_list and form_data.user.lower() in username_list:
-            if (await get_mfa_config()).ENABLE_MFA:
-                existing = await Users.get_user_by_email(email, db=db)
-                if existing:
-                    await limit_account(existing.id, 'password')
+            is_limited = await limit_password(request, email)
             # Also needed after binding as the user: the search can match someone else's entry.
             connection_user = Connection(
                 server,
@@ -610,8 +612,11 @@ async def authenticate_ldap(request, form_data, db, *, expected_user_id=None):
                 auto_bind='NONE',
                 authentication='SIMPLE',
             )
-            if not await asyncio.to_thread(connection_user.bind):
-                raise HTTPException(400, 'Authentication failed.')
+            if is_limited or not await asyncio.to_thread(connection_user.bind):
+                raise Exception('Authentication failed.')
+
+            if not email:
+                raise HTTPException(400, 'User does not have a valid email address.')
 
             user = await Users.get_user_by_email(email, db=db)
             if expected_user_id is not None:
@@ -624,7 +629,7 @@ async def authenticate_ldap(request, form_data, db, *, expected_user_id=None):
                     # first-user registration.  Matches signup_handler pattern.
                     user = await Auths.insert_new_auth(
                         email=email,
-                        password=str(uuid.uuid4()),
+                        password=await get_password_hash(str(uuid.uuid4())),
                         name=cn,
                         role=await Config.get('ui.default_user_role'),
                         db=db,
@@ -678,7 +683,7 @@ async def authenticate_ldap(request, form_data, db, *, expected_user_id=None):
             else:
                 raise HTTPException(400, detail=ERROR_MESSAGES.INVALID_CRED)
         else:
-            raise HTTPException(400, 'User record mismatch.')
+            raise Exception('User record mismatch.')
     except HTTPException:
         raise
     except Exception as e:
@@ -903,17 +908,16 @@ async def signin(
                 detail=ERROR_MESSAGES.RATE_LIMIT_EXCEEDED,
             )
 
-        if (await get_mfa_config()).ENABLE_MFA:
-            existing = await Users.get_user_by_email(form_data.email.lower(), db=db)
-            if existing:
-                await limit_account(existing.id, rate_limit_key if is_known_device else 'password')
+        is_limited = await limit_password(
+            request, form_data.email.lower(), rate_limit_key if is_known_device else 'password'
+        )
 
         authenticated = await Auths.authenticate_user(
             form_data.email.lower(),
             lambda pw: verify_password(form_data.password, pw),
             db=db,
         )
-        user, auth = authenticated if authenticated else (None, None)
+        user, auth = authenticated if authenticated and not is_limited else (None, None)
 
     if user:
         return await create_signin_response(request, user, db, response, source=auth_source, auth=auth)
@@ -962,7 +966,6 @@ async def signup_handler(
     if await Users.get_num_users(db=db, include_archived=True) == 1:
         await Users.update_user_role_by_id(user.id, 'admin', db=db)
         user = await Users.get_user_by_id(user.id, db=db)
-        await Config.upsert({'ui.enable_signup': False})
 
     await apply_default_group_assignment(
         await Config.get('ui.default_group_id'),
@@ -993,6 +996,8 @@ async def signup(
 
     if WEBUI_AUTH:
         if has_users:
+            if not ENABLE_PASSWORD_AUTH or WEBUI_AUTH_TRUSTED_EMAIL_HEADER:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACTION_PROHIBITED)
             if not await Config.get('ui.enable_signup') or not await Config.get('ui.enable_login_form'):
                 raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
         # Don't gate the first admin on ENABLE_SIGNUP: it auto-disables and can persist stale across a DB reset.
@@ -1304,6 +1309,7 @@ class AdminConfig(MfaConfigForm):
     ADMIN_EMAIL: str | None = None
     WEBUI_URL: str
     ENABLE_LOGIN_FORM: bool = True
+    ENABLE_PASSWORD_CHANGE_FORM: bool = True
     ENABLE_SIGNUP: bool
     ENABLE_API_KEYS: bool
     ENABLE_API_KEYS_ENDPOINT_RESTRICTIONS: bool
@@ -1342,6 +1348,10 @@ class AdminConfig(MfaConfigForm):
     ENABLE_CALENDAR_CALDAV: bool = True
     ENABLE_MEMORIES: bool
     ENABLE_MEMORY_SYSTEM_CONTEXT: bool
+    ENABLE_MEMORY_BACKGROUND_REVIEW: bool = False
+    MEMORIES_REVIEW_INTERVAL_TURNS: int | None = None
+    MEMORIES_USER_CHAR_LIMIT: int | None = None
+    MEMORIES_CONTEXT_CHAR_LIMIT: int | None = None
     ENABLE_SKILL_LAZY_LOADING: bool = False
     SKILL_CONTENT_MAX_CHARS: int | None = Field(default=None, gt=0, strict=True)
     SKILL_PREVIEW_MAX_CHARS: int | None = Field(default=None, gt=0, strict=True)
@@ -1370,7 +1380,7 @@ class AdminConfig(MfaConfigForm):
         unsafe_keys = {'__proto__', 'prototype', 'constructor'}
 
         def placeholders(text):
-            return {match.strip() for match in re.findall(r'\{\{\s*-?\s*([^},]+)(?:,[^}]+)?\s*\}\}', text)}
+            return {match.strip() for match in re.findall(r'\{\{(?:\s*-)?([^},]+)(?:,[^}]+)?\}\}', text)}
 
         cleaned = {}
         for locale, entries in value.items():
@@ -1420,6 +1430,8 @@ async def update_admin_config(request: Request, form_data: AdminConfig, user=Dep
             updates.pop(key, None)
     if 'ENABLE_LOGIN_FORM' not in form_data.model_fields_set:
         updates.pop('ui.enable_login_form', None)
+    if 'ENABLE_PASSWORD_CHANGE_FORM' not in form_data.model_fields_set:
+        updates.pop('ui.enable_password_change_form', None)
     if 'ENABLE_ENCRYPTED_CHANNELS' not in form_data.model_fields_set:
         updates.pop('channels.encryption.enable', None)
     if 'ENABLE_COMMENTS' not in form_data.model_fields_set:
@@ -1446,6 +1458,11 @@ async def update_admin_config(request: Request, form_data: AdminConfig, user=Dep
         updates.pop('tools.sandbox.enable', None)
     if 'TOOL_SANDBOX_ENGINE' not in form_data.model_fields_set or form_data.TOOL_SANDBOX_ENGINE not in ['monty']:
         updates.pop('tools.sandbox.engine', None)
+    if 'ENABLE_MEMORY_BACKGROUND_REVIEW' not in form_data.model_fields_set:
+        updates.pop('memories.background_review.enable', None)
+    for field in ('MEMORIES_REVIEW_INTERVAL_TURNS', 'MEMORIES_USER_CHAR_LIMIT', 'MEMORIES_CONTEXT_CHAR_LIMIT'):
+        if getattr(form_data, field) is None:
+            updates.pop(ADMIN_CONFIG_KEYS[field], None)
     updates['ui.default_interface_settings'] = form_data.DEFAULT_INTERFACE_SETTINGS or {}
     updates['folders.max_file_count'] = int(form_data.FOLDER_MAX_FILE_COUNT) if form_data.FOLDER_MAX_FILE_COUNT else ''
     updates['automations.max_count'] = int(form_data.AUTOMATION_MAX_COUNT) if form_data.AUTOMATION_MAX_COUNT else ''

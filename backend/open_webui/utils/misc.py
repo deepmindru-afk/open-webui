@@ -232,12 +232,18 @@ def get_message_list(messages_map, message_id):
 
 
 def get_messages_content(messages: list[dict]) -> str:
-    return '\n'.join([f'{message["role"].upper()}: {get_content_from_message(message) or ""}' for message in messages])
+    return '\n'.join(
+        [
+            f'{role.upper()}: {get_content_from_message(message) or ""}'
+            for message in messages
+            if (role := message.get('role'))
+        ]
+    )
 
 
 def get_last_user_message_item(messages: list[dict]) -> dict | None:
     for message in reversed(messages):
-        if message['role'] == 'user':
+        if message.get('role') == 'user':
             return message
     return None
 
@@ -750,7 +756,7 @@ def get_last_assistant_message(messages: list[dict]) -> str | None:
 
 def get_system_message(messages: list[dict]) -> dict | None:
     for message in messages:
-        if message['role'] == 'system':
+        if message.get('role') == 'system':
             return message
     return None
 
@@ -1054,6 +1060,11 @@ def json_text_variants(value: str) -> list[str]:
     raw = JSONCodec.dumps(value, ensure_ascii=False)[1:-1]
     escaped = JSONCodec.dumps(value, ensure_ascii=True)[1:-1]
     return [raw] if raw == escaped else [raw, escaped]
+
+
+def limit_search_terms(terms: list) -> list:
+    """The first 12 different terms."""
+    return list(dict.fromkeys(terms))[:12]
 
 
 def sanitize_text_for_db(text: str) -> str:

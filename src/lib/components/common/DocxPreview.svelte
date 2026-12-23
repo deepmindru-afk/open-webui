@@ -285,6 +285,9 @@
 	style="--docx-scale: {docxScale};"
 >
 	<div bind:this={styleEl}></div>
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{error ? $i18n.t('Failed to load DOCX file. Please try downloading it instead.') : ''}
+	</div>
 
 	{#if loading}
 		<div class="absolute inset-0 flex items-center justify-center bg-base-0/70 dark:bg-base-950/60">
@@ -344,7 +347,7 @@
 				type="button"
 				class="shrink-0 min-w-12 h-7 px-1.5 py-1 text-center text-[0.6875rem] font-normal text-base-500 dark:text-base-400 rounded-md hover:bg-base-100 dark:hover:bg-base-800 transition tabular-nums"
 				on:click={resetView}
-				aria-label={$i18n.t('Reset zoom')}
+				aria-label={`${$i18n.t('Reset zoom')}: ${Math.round(zoomLevel * 100)}%`}
 			>
 				{Math.round(zoomLevel * 100)}%
 			</button>

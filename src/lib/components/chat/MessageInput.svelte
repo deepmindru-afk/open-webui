@@ -140,6 +140,7 @@
 	import StatusDetails from './StatusDetails.svelte';
 	import { getChatContext } from '$lib/components/chat/context';
 	import { machineIdOf } from '$lib/utils/machines';
+	import { announce } from '$lib/utils/announce';
 
 	const {
 		models,
@@ -1064,6 +1065,7 @@
 		fileItem.status = 'uploading';
 		fileItem.error = '';
 		files = files;
+		announce($i18n.t('Uploading...'));
 		try {
 			const server = getFilesystemUploadMachine(machineIdOf(fileItem));
 			const machine = server
@@ -1108,6 +1110,7 @@
 			}
 			fileItem.size = uploadedFile.size ?? fileItem.size;
 			delete fileItem.upload;
+			announce($i18n.t('File uploaded successfully'));
 			showFileNavDir.set(uploadedFile.path);
 		} catch (error) {
 			fileItem.status = 'error';
@@ -1257,6 +1260,7 @@
 		}
 
 		if (!$temporary) {
+			announce($i18n.t('Uploading...'));
 			try {
 				// If the file is an audio file, provide the language for STT.
 				let metadata = null;
@@ -1300,6 +1304,7 @@
 					fileItem.url = `${uploadedFile.id}`;
 
 					files = files;
+					if (!uploadedFile.error) announce($i18n.t('File uploaded successfully'));
 				} else {
 					fileItem.status = 'error';
 					fileItem.error = $i18n.t('Failed to upload file.');
@@ -1315,6 +1320,7 @@
 			}
 		} else {
 			// If temporary chat is enabled, we just add the file to the list without uploading it.
+			announce($i18n.t('Processing...'));
 
 			const content = await extractContentFromFile(file).catch((error) => {
 				toast.error(
@@ -1342,6 +1348,7 @@
 				fileItem.id = uuidv4(); // Temporary ID for the file
 
 				files = files;
+				announce($i18n.t('File added successfully.'));
 				onUpdate({ file: fileItem });
 			}
 		}
@@ -2874,7 +2881,9 @@
 											>
 												<button
 													class="translate-y-[0.5px] px-1 flex gap-1 items-center text-base-600 dark:text-base-300 hover:text-base-700 dark:hover:text-base-200 rounded-lg self-center transition"
-													aria-label={$i18n.t('Available Tools')}
+													aria-label={$i18n.t('{{COUNT}} Available Tools', {
+														COUNT: (selectedToolIds ?? []).length
+													})}
 													type="button"
 													on:click={() => {
 														showTools = !showTools;
@@ -2897,7 +2906,9 @@
 											>
 												<button
 													class="translate-y-[0.5px] px-1 flex gap-1 items-center text-base-600 dark:text-base-300 hover:text-base-700 dark:hover:text-base-200 rounded-lg self-center transition"
-													aria-label={$i18n.t('Available Skills')}
+													aria-label={$i18n.t('{{COUNT}} Available Skills', {
+														COUNT: (selectedSkillIds ?? []).length
+													})}
 													type="button"
 													on:click={() => {
 														showSkills = !showSkills;

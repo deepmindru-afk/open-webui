@@ -356,7 +356,7 @@ DEFAULT_CODE_INTERPRETER_TAGS = [('<code_interpreter>', '</code_interpreter>')]
 
 def _start_tag_pattern(start_tag: str) -> str:
     if start_tag.startswith('<') and start_tag.endswith('>'):
-        return rf'<{re.escape(start_tag[1:-1])}(\s.*?)?>'
+        return rf'<{re.escape(start_tag[1:-1])}(\s[^<>\n]*)?>'
     return re.escape(start_tag)
 
 
@@ -722,8 +722,7 @@ def cut_block(text: str, start: int, end: int, max_size: int) -> list[tuple[int,
                 cut = breaks[-1]
                 break
         pieces.append((start, start + cut))
-        rest = text[start + cut : end]
-        start = end - len(rest.lstrip())
+        start = next(index for index in range(start + cut, end) if not text[index].isspace())
     pieces.append((start, end))
     return pieces
 
@@ -2268,7 +2267,9 @@ async def load_messages_from_db(
             set_last_user_message_content(skills_create['expanded_text'], [msg])
 
     return [
-        {k: v for k, v in msg.items() if k in MESSAGE_REPLAY_KEYS} for msg in db_messages if not is_empty_reply(msg)
+        {k: v for k, v in msg.items() if k in MESSAGE_REPLAY_KEYS}
+        for msg in db_messages
+        if msg.get('role') and not is_empty_reply(msg)
     ]
 
 
@@ -2512,7 +2513,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             if regeneration_message_id:
                 regenerated_message = await Chats.get_message_by_id_and_message_id(chat_id, regeneration_message_id)
                 if regenerated_message and (regenerated_message.get('content') or regenerated_message.get('output')):
-                    db_messages.append({k: v for k, v in regenerated_message.items() if k in MESSAGE_REPLAY_KEYS})
+                    regenerated_message = {k: v for k, v in regenerated_message.items() if k in MESSAGE_REPLAY_KEYS}
+                    regenerated_message['role'] = regenerated_message.get('role') or 'assistant'
+                    db_messages.append(regenerated_message)
 
             system_message = get_system_message(form_data.get('messages', []))
             form_data['messages'] = [system_message, *db_messages] if system_message else db_messages
@@ -4121,6 +4124,8 @@ async def background_tasks_handler(ctx):
 
         messages = []
         for message in message_list:
+            if not message.get('role'):
+                continue
             content = message.get('content', '')
             if isinstance(content, list):
                 content = '\n'.join(
@@ -4140,7 +4145,6 @@ async def background_tasks_handler(ctx):
             messages.append(
                 {
                     **message,
-                    'role': message.get('role', 'assistant'),  # Safe fallback for missing role
                     'content': content,
                 }
             )
@@ -4435,6 +4439,7 @@ async def outlet_filter_handler(ctx):
                     **({'finish_reason': finish_reason} if finish_reason and m.get('id') == message_id else {}),
                 }
                 for m in message_list
+                if m.get('role')
             ],
             'filter_ids': metadata['enabled_filter_ids'],
             'chat_id': chat_id,
@@ -4814,7 +4819,7 @@ async def streaming_chat_response_handler(response, ctx):
                     attributes = {}
                     if not tag_content:
                         return attributes
-                    matches = re.findall(r'(\w+)\s*=\s*"([^"]+)"', tag_content)
+                    matches = re.findall(r'\b(\w+)\s*=\s*"([^"]+)"', tag_content)
                     for key, value in matches:
                         attributes[key] = value
                     return attributes

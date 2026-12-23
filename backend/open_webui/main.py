@@ -56,6 +56,7 @@ from open_webui.config import (
     ENABLE_ADMIN_EXPORT,
     ENABLE_ONEDRIVE_BUSINESS,
     ENABLE_ONEDRIVE_PERSONAL,
+    ENABLE_PASSWORD_AUTH,
     # OpenAI
     ENV,
     FRONTEND_BUILD_DIR,
@@ -464,9 +465,7 @@ async def lifespan(app: FastAPI):
 
     # Create admin account from env vars if specified and no users exist
     if WEBUI_ADMIN_EMAIL and WEBUI_ADMIN_PASSWORD:
-        if await create_admin_user(WEBUI_ADMIN_EMAIL, WEBUI_ADMIN_PASSWORD, WEBUI_ADMIN_NAME):
-            # Disable signup since we now have an admin
-            await Config.upsert({'ui.enable_signup': False})
+        await create_admin_user(WEBUI_ADMIN_EMAIL, WEBUI_ADMIN_PASSWORD, WEBUI_ADMIN_NAME)
 
     if SAFE_MODE:
         await Functions.deactivate_all_functions()
@@ -1684,6 +1683,7 @@ async def chat_completion(
                 if run_id:
                     response_meta['run_id'] = run_id
                 message['meta'] = response_meta
+                message['role'] = message.get('role') or 'assistant'
                 message['done'] = False
                 message['error'] = None
                 if agent_model:
@@ -2523,7 +2523,7 @@ async def get_app_config(request: Request):
             'auth_trusted_header': bool(WEBUI_AUTH_TRUSTED_EMAIL_HEADER),
             'enable_signup_password_confirmation': ENABLE_SIGNUP_PASSWORD_CONFIRMATION,
             'enable_ldap': config.get('ldap.enable'),
-            'enable_signup': config.get('ui.enable_signup'),
+            'enable_signup': ENABLE_PASSWORD_AUTH and config.get('ui.enable_signup'),
             'enable_login_form': config.get('ui.enable_login_form'),
             'enable_websocket': ENABLE_WEBSOCKET_SUPPORT,
             **(

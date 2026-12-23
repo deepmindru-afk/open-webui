@@ -14,6 +14,7 @@
 		type GitHost
 	} from '$lib/apis/machines/git';
 	import { copyToClipboard } from '$lib/utils';
+	import { announce } from '$lib/utils/announce';
 	import { settings } from '$lib/stores';
 	import { formatChord, keybindings } from '$lib/shortcuts';
 	import Icon from '../FileNav/Icon.svelte';
@@ -612,6 +613,8 @@
 			: 'shrink-0 border-t border-base-200/40 dark:border-base-850/20'}"
 		aria-label={$i18n.t('Git')}
 	>
+		<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 		{#if expanded && !standalone}
 			<div
 				role="separator"
@@ -653,7 +656,7 @@
 			<Dropdown side="top" maxHeight="15rem" bind:show={showBranches} onOpenChange={loadBranches}>
 				<button
 					class="group/selector flex min-w-0 max-w-32 shrink items-center gap-1.5 h-6 -ms-1.5 px-1.5 rounded-md hover:text-base-700 dark:hover:text-base-300 transition-colors duration-75"
-					aria-label={$i18n.t('Switch branch')}
+					aria-label={`${$i18n.t('Switch branch')}: ${branchLabel}`}
 					disabled={busy}
 					><Icon name="git-branch" class="size-3" /><span
 						class="min-w-0 truncate whitespace-nowrap text-[0.6875rem] text-base-600 dark:text-base-400 group-hover/selector:text-base-700 dark:group-hover/selector:text-base-300"
@@ -716,7 +719,7 @@
 													on:click={async () => {
 														if (!(await copyToClipboard(branch.name))) {
 															error = $i18n.t('Could not copy branch name');
-														}
+														} else announce($i18n.t('Copied'));
 													}}
 													><Icon name="copy" class="size-3.25" />{$i18n.t(
 														'Copy branch name'
@@ -770,7 +773,7 @@
 			<Dropdown side="top" maxHeight="15rem" bind:show={showWorktrees} onOpenChange={loadWorktrees}>
 				<button
 					class="group/selector flex min-w-0 max-w-32 shrink items-center gap-1.5 h-6 px-1.5 rounded-md hover:text-base-700 dark:hover:text-base-300 transition-colors duration-75"
-					aria-label={$i18n.t('Worktrees')}
+					aria-label={`${$i18n.t('Worktrees')}: ${status.root?.split('/').pop()}`}
 					disabled={busy}
 				>
 					<Icon name="folder" class="size-3" /><span
@@ -856,7 +859,9 @@
 			</Dropdown>
 			<button
 				class="flex flex-1 min-w-0 h-full items-center justify-end gap-1.5 ps-1 me-2 text-[0.625rem] font-mono text-start whitespace-nowrap"
-				aria-label={$i18n.t('Git changes')}
+				aria-label={status.files.length
+					? `${$i18n.t('Git changes')}: ${status.files.length} ${$i18n.t('changed')} +${additions} -${deletions}`
+					: $i18n.t('Git changes')}
 				aria-expanded={expanded}
 				on:click={toggle}
 			>
@@ -931,10 +936,7 @@
 				>
 			{/if}
 		</div>
-		{#if error}<div
-				role="alert"
-				class="px-3 py-2 text-xs text-base-500 dark:text-base-400 break-words"
-			>
+		{#if error}<div class="px-3 py-2 text-xs text-base-500 dark:text-base-400 break-words">
 				{error}
 				{#if target && gitHost?.host && needsGitSignIn(error)}<button
 						type="button"
@@ -979,11 +981,15 @@
 											: section === 'issues'
 												? 'Issues'
 												: 'Pull requests'
-								)}{#if section === 'changes' && status.files.length}<span
-										class="ms-1 text-base-400 dark:text-base-500">{status.files.length}</span
-									>{:else if section === 'pull requests' && openPullRequests}<span
-										class="ms-1 text-base-400 dark:text-base-500">{openPullRequests}</span
-									>{:else if section === 'issues' && openIssues}<span
+								)}{#if section === 'changes' && status.files.length}<span class="sr-only"
+										>:
+									</span><span class="ms-1 text-base-400 dark:text-base-500"
+										>{status.files.length}</span
+									>{:else if section === 'pull requests' && openPullRequests}<span class="sr-only"
+										>:
+									</span><span class="ms-1 text-base-400 dark:text-base-500"
+										>{openPullRequests}</span
+									>{:else if section === 'issues' && openIssues}<span class="sr-only">: </span><span
 										class="ms-1 text-base-400 dark:text-base-500">{openIssues}</span
 									>{/if}</button
 							>{/each}
@@ -1137,7 +1143,7 @@
 											role="checkbox"
 											aria-checked={allStaged ? true : someStaged ? 'mixed' : false}
 											aria-busy={!!pendingStaging}
-											aria-label={$i18n.t(allStaged ? 'Unstage all' : 'Stage all')}
+											aria-label={`${$i18n.t(allStaged ? 'Unstage all' : 'Stage all')}: ${status.files.length} ${$i18n.t(status.files.length === 1 ? 'changed file' : 'changed files')}`}
 											on:click={() =>
 												act(allStaged ? 'unstage' : 'stage', { paths: paths(status?.files ?? []) })}
 										>
@@ -1164,7 +1170,7 @@
 										{#if pickedFiles.length > 1}
 											<button
 												class="flex shrink-0 items-center gap-0.5 text-[0.625rem] text-base-500 dark:text-base-400 hover:text-base-700 dark:hover:text-base-200"
-												aria-label={$i18n.t('Clear selection')}
+												aria-label={`${$i18n.t('Clear selection')}: ${$i18n.t('{{COUNT}} selected', { COUNT: pickedFiles.length })}`}
 												on:click={() => {
 													picked = new Set();
 													pickAnchor = null;
@@ -1416,7 +1422,7 @@
 															on:click={async () => {
 																if (!(await copyToClipboard(commit.hash))) {
 																	error = $i18n.t('Could not copy commit hash');
-																}
+																} else announce($i18n.t('Copied'));
 															}}
 															><Icon name="copy" class="size-3.25" />{$i18n.t(
 																'Copy commit hash'

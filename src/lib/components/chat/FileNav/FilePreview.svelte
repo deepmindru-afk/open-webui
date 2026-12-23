@@ -238,6 +238,21 @@
 		? 'overflow-hidden'
 		: 'overflow-y-auto'} min-h-0 min-w-0 relative h-full"
 >
+	<div class="sr-only" aria-live="polite" aria-atomic="true">
+		{!fileLoading &&
+		(fileImageUrl ??
+			fileVideoUrl ??
+			fileAudioUrl ??
+			filePdfData ??
+			fileSqliteData ??
+			fileModelData ??
+			fileDocxData ??
+			excelWorkbook ??
+			fileOfficeSlides ??
+			fileContent) === null
+			? $i18n.t('Could not read file.')
+			: ''}
+	</div>
 	<!-- File preview -->
 	{#if fileLoading}
 		<div class="flex items-center justify-center h-full">
@@ -342,7 +357,7 @@
 				/>
 			</div>
 		{:else if isHtml && !showRaw && (previewPending || previewError)}
-			{#if previewError}<p role="alert">{previewError}</p>{:else}<Spinner />{/if}
+			{#if previewError}<p>{previewError}</p>{:else}<Spinner />{/if}
 		{:else if isHtml && !showRaw && serveUrl}
 			{#if overlay}
 				<div class="absolute top-0 start-0 end-0 bottom-0 z-10"></div>
@@ -495,7 +510,7 @@
 				type="button"
 				class="h-7 min-w-12 shrink-0 rounded-md px-1.5 py-1 text-center text-[0.6875rem] font-normal tabular-nums text-base-500 transition hover:bg-base-100 dark:text-base-400 dark:hover:bg-base-800"
 				on:click={() => panzoomRef?.reset()}
-				aria-label={$i18n.t('Reset zoom')}
+				aria-label={`${$i18n.t('Reset zoom')}: ${Math.round(imageZoomLevel * 100)}%`}
 			>
 				{Math.round(imageZoomLevel * 100)}%
 			</button>
@@ -522,6 +537,8 @@
 			<slot name="toolbar" />
 		</div>
 	{/if}
+
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{showRaw ? '' : previewError}</div>
 </div>
 
 <style>

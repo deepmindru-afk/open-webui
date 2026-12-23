@@ -10,6 +10,7 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import MachineSettingsModal from '../MachineSettingsModal.svelte';
 	import Icon from './Icon.svelte';
+	import { announce } from '$lib/utils/announce';
 
 	const i18n = getContext<any>('i18n');
 	export let machine: MachineTarget;
@@ -40,6 +41,7 @@
 	async function submit() {
 		if (disabled || cloning) return;
 		cloning = true;
+		announce($i18n.t('Cloning…'));
 		cloningDirectory = directory;
 		error = '';
 		try {
@@ -56,6 +58,8 @@
 </script>
 
 <form class="space-y-2 text-xs" on:submit|preventDefault={submit} aria-busy={cloning}>
+	<div class="sr-only" aria-live="polite" aria-atomic="true">{error}</div>
+
 	<div class="space-y-2 px-2">
 		<label class="block">
 			<span class="text-base-600 dark:text-base-400">{$i18n.t('Repository URL')}</span>
@@ -94,7 +98,6 @@
 			</div>{/if}
 
 		{#if error}<div
-				role="alert"
 				class="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-red-600 dark:text-red-400"
 			>
 				{error}

@@ -337,6 +337,8 @@ async def call_tool_source(request, user, source: dict, arguments: dict, extra_p
             raise ValueError(f'MCP server {source["server_id"]} is not available.')
         client, _ = connected
         try:
+            if name not in client.tool_definitions:
+                raise ValueError(f'Tool "{source["server_id"]}.{name}" is not available.')
             raw = await client.call_tool_raw(name, arguments)
         finally:
             await client.disconnect()
@@ -1300,6 +1302,10 @@ def convert_function_to_pydantic_model(func: Callable, function_introspection=No
 
     field_defs = {}
     for name, param in parameters.items():
+        # Internal reserved parameters (e.g. __id__, __user__) are not part of the spec
+        if name.startswith('__'):
+            continue
+
         type_hint = type_hints.get(name, Any)
         default_value = param.default if param.default is not param.empty else ...
 
