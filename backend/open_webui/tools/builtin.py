@@ -71,7 +71,7 @@ from open_webui.routers.memories import (
     search_memories as _search_memories,
 )
 from open_webui.routers.retrieval import search_web as _search_web
-from open_webui.socket.main import close_changed_note_documents, sio
+from open_webui.socket.main import close_changed_note_documents, refresh_access, sio
 from open_webui.tools.visualizations import render_visualization  # noqa: F401 — re-exported
 from open_webui.tools.knowledge_fs import kb_exec  # noqa: F401 — re-exported
 from open_webui.utils.access_control.files import has_access_to_note_files
@@ -360,6 +360,8 @@ async def generate_image(
         )
 
         if image_urls:
+            if not await Config.get('images.edit.enable'):
+                return JSONCodec.dumps({'error': 'Image editing is disabled'})
             resolved_images = []
             for url in image_urls:
                 if (url.startswith('/') or ntpath.isabs(url)) and not url.startswith('/api/v1/files/'):
@@ -375,6 +377,8 @@ async def generate_image(
                 user=user,
             )
         else:
+            if not await Config.get('image_generation.enable'):
+                return JSONCodec.dumps({'error': 'Image generation is disabled'})
             images = await image_generations(
                 request=__request__,
                 form_data=CreateImageForm(prompt=prompt, size=size, model=model),
@@ -4261,7 +4265,7 @@ async def create_skill(
                 id=id,
                 name=name,
                 content=content,
-                description=str(frontmatter(content).get('description', '')),
+                description=(await asyncio.to_thread(frontmatter, content)).get('description', ''),
                 files=[{'path': 'SKILL.md', 'content': content}, *(files or [])],
                 commit_message=commit_message,
                 access_grants=[],
@@ -4900,6 +4904,7 @@ async def manage_automation(
         if method == 'delete':
             await AutomationRuns.delete_by_automation(id)
             await Automations.delete(id)
+            await refresh_access()
             return JSONCodec.dumps(
                 {'status': 'success', 'message': f'Automation "{saved.name}" deleted'}, ensure_ascii=False
             )
@@ -5001,6 +5006,8 @@ async def manage_automation(
         updated = saved
         if automation.model_fields_set - {'is_active'}:
             updated = await Automations.update_by_id(id, form, next_run)
+            if saved.folder_id != updated.folder_id:
+                await refresh_access()
             if chat_id:
                 # A save keeps the chat the runner last used; point it at the one this was asked from.
                 await Automations.set_target_ref(id, 'chat_id', chat_id)

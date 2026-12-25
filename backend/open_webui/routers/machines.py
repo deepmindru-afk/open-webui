@@ -29,7 +29,7 @@ from open_webui.routers.templates import router as templates_router
 from open_webui.utils.access_control import has_connection_access
 from open_webui.utils.auth import get_admin_user, get_verified_user, get_verified_user_by_token
 from open_webui.utils.browser import browser_access, create_browser_token
-from open_webui.utils.headers import bearer_auth_header, normalize_bearer_token
+from open_webui.utils.headers import STRIPPED_HOST_HEADERS, bearer_auth_header, normalize_bearer_token
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.machines import (
     MachineError,
@@ -61,7 +61,7 @@ STREAMING_CONTENT_TYPES = ('application/octet-stream', 'image/', 'application/pd
 BLOCKED_PATHS = ('api/v1/policies', 'api/v1/status', 'api/v1/terminals', 'proxy')
 # Drop the upstream's server and date: uvicorn adds its own and forwarding both duplicates them.
 STRIPPED_RESPONSE_HEADERS = frozenset(
-    ('transfer-encoding', 'connection', 'content-encoding', 'content-length', 'server', 'date')
+    ('transfer-encoding', 'connection', 'content-encoding', 'content-length', 'server', 'date', *STRIPPED_HOST_HEADERS)
 )
 
 
@@ -784,14 +784,14 @@ async def _resolve_authenticated_connection(ws: WebSocket, server_id: str):
     return user, connection, chat_id if isinstance(chat_id, str) else '', token
 
 
-async def _resolve_machine_access(ws: WebSocket, server_id: str, token: str):
+async def _resolve_machine_access(ws: WebSocket, server_id: str, token: str, *, verify_exp: bool = True):
     """Resolve current access for both the handshake and an open terminal session."""
     if not ENABLE_TOOL_SERVERS:
         await ws.close(code=4003, reason='Tool servers are disabled')
         return None
 
     try:
-        user = await get_verified_user_by_token(token, via_cookie=not ws.state.auth.get('token'))
+        user = await get_verified_user_by_token(token, via_cookie=not ws.state.auth.get('token'), verify_exp=verify_exp)
         if user is None:
             await ws.close(code=4001, reason='Invalid token')
             return None
@@ -960,11 +960,13 @@ async def _proxy_terminal_websocket(
                         await ws.close(code=1011, reason='Terminal connection interrupted. Reconnecting.')
 
             async def _watch_access():
+                # Browsers renew their token elsewhere, so follow the session instead.
+                verify_exp = bool(ws.state.auth.get('token'))
                 try:
                     while True:
                         # Poll current state so revocation also works across workers.
                         await asyncio.sleep(10)
-                        if await _resolve_machine_access(ws, server_id, token) is None:
+                        if await _resolve_machine_access(ws, server_id, token, verify_exp=verify_exp) is None:
                             return
                 except Exception:
                     log.exception('Terminal access recheck failed')
