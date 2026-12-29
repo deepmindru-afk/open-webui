@@ -60,7 +60,7 @@
 	import { beforeNavigate } from '$app/navigation';
 	import { updated } from '$app/state';
 
-	import i18n, { initI18n, getLanguages, changeLanguage } from '$lib/i18n';
+	import i18n, { initI18n, preloadI18n, getLanguages, changeLanguage } from '$lib/i18n';
 
 	import '../tailwind.css';
 	import '../app.css';
@@ -213,6 +213,7 @@
 	};
 
 	const setupSocket = async (enableWebsocket) => {
+		let previousDeployment = null;
 		const _socket = io(`${WEBUI_BASE_URL}` || undefined, {
 			autoConnect: false,
 			reconnection: true,
@@ -258,22 +259,20 @@
 			disconnectWarningShown = false;
 			disconnectReason = null;
 
-			const res = await getVersion(getAccessToken());
-
-			const deploymentId = res?.deployment_id ?? null;
-			const version = res?.version ?? null;
-
-			if (version !== null || deploymentId !== null) {
-				if (
-					!mfaManagement &&
-					(($WEBUI_VERSION !== null && version !== $WEBUI_VERSION) ||
-						($WEBUI_DEPLOYMENT_ID !== null && deploymentId !== $WEBUI_DEPLOYMENT_ID))
-				) {
-					await unregisterServiceWorkers();
-					location.href = location.href;
-					return;
-				}
+			const res = await getVersion(getAccessToken()).catch(() => null);
+			// Older servers lack a revision. Only compare fields present on both connections.
+			const changed = ['revision', 'version', 'deployment_id'].some(
+				(key) =>
+					res?.[key] != null &&
+					previousDeployment?.[key] != null &&
+					res[key] !== previousDeployment[key]
+			);
+			if (changed && !mfaManagement) {
+				await unregisterServiceWorkers();
+				location.reload();
+				return;
 			}
+			if (res) previousDeployment = res;
 
 			clearInterval(heartbeatInterval);
 			heartbeatInterval = setInterval(
@@ -286,16 +285,11 @@
 				($config?.features?.websocket_heartbeat_interval ?? 30) * 1000
 			);
 
-			if (deploymentId !== null) {
-				WEBUI_DEPLOYMENT_ID.set(deploymentId);
+			if (res?.deployment_id != null) WEBUI_DEPLOYMENT_ID.set(res.deployment_id);
+			if (res?.version != null) {
+				WEBUI_VERSION.set(res.version);
+				window.WEBUI_VERSION = res.version;
 			}
-
-			if (version !== null) {
-				WEBUI_VERSION.set(version);
-				window.WEBUI_VERSION = version;
-			}
-
-			console.log('version', version);
 		});
 
 		_socket.on('reconnect_attempt', (attempt) => {
@@ -332,7 +326,7 @@
 					// Changing MFA settings also ends the session, but its recovery codes must stay on screen.
 					if (hasSession() && !mfaManagement)
 						await getSessionUser(getAccessToken()).catch(() => {});
-					if (hasSession() && !isAuthRedirectInProgress) _socket.connect();
+					if (hasSession() && !isAuthRedirectInProgress && !_socket.active) _socket.connect();
 				}, delay);
 			}
 
@@ -984,6 +978,7 @@
 	};
 
 	onMount(async () => {
+		preloadI18n();
 		const originalFetch = window.fetch.bind(window);
 		stopSession = watchSession();
 		stopTether = await initializeTether(originalFetch);

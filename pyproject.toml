@@ -14,7 +14,7 @@ dependencies = [
     "python-multipart==0.0.37",
     "itsdangerous==2.2.0",
 
-    "python-socketio==5.16.2",
+    "python-socketio==5.20.0",
     "jiter==0.19.0",
     "cryptography==48.0.1",
     "pyotp==2.9.0",
@@ -131,7 +131,7 @@ mariadb = [
 all = [
     "psycopg2-binary==2.9.12",
     "pgvector==0.4.2",
-    "playwright==1.60.0", # Caution: version must match docker-compose.playwright.yaml - Update the docker-compose.yaml if necessary
+    "playwright==1.66.1", # Caution: version must match docker-compose.playwright.yaml - Update the docker-compose.yaml if necessary
     "elasticsearch==9.4.1",
 
     "qdrant-client==1.20.0",

@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import ctypes
+import hmac
+import json
 import logging
 import mimetypes
 import os
@@ -252,6 +254,7 @@ from open_webui.utils.auth import (
     get_admin_user,
     get_http_authorization_cred,
     get_license_data,
+    get_optional_verified_user,
     get_verified_user,
     get_token_user,
     verify_password,
@@ -1002,18 +1005,18 @@ async def unload_model(request: Request, form_data: ModelUnloadForm, user=Depend
             payload = JSONCodec.dumps({'model': actual_model, 'keep_alive': 0, 'prompt': ''})
 
             try:
-                timeout = aiohttp.ClientTimeout(total=30)
-                async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
-                    headers, cookies = await get_headers_and_cookies(request, url, key, api_config, user=user)
-                    async with session.post(
-                        f'{url}/api/generate',
-                        data=payload,
-                        headers=headers,
-                        cookies=cookies,
-                        ssl=AIOHTTP_CLIENT_SESSION_SSL,
-                    ) as r:
-                        if not r.ok:
-                            errors.append({'url_idx': idx, 'error': await r.text()})
+                session = await get_session()
+                headers, cookies = await get_headers_and_cookies(request, url, key, api_config, user=user)
+                async with session.post(
+                    f'{url}/api/generate',
+                    data=payload,
+                    headers=headers,
+                    cookies=cookies,
+                    ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                    timeout=aiohttp.ClientTimeout(total=30),
+                ) as r:
+                    if not r.ok:
+                        errors.append({'url_idx': idx, 'error': await r.text()})
             except Exception as e:
                 log.exception(f'Failed to unload model on Ollama node {idx}: {e}')
                 errors.append({'url_idx': idx, 'error': str(e)})
@@ -1044,20 +1047,20 @@ async def unload_model(request: Request, form_data: ModelUnloadForm, user=Depend
             root_url = base_url.rstrip('/').removesuffix('/v1')
             actual_model = strip_provider_model_prefix(model_id, api_config.get('prefix_id'))
             try:
-                timeout = aiohttp.ClientTimeout(total=30)
-                async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
-                    headers, cookies = await get_headers_and_cookies(request, base_url, key, api_config, user=user)
-                    async with session.post(
-                        f'{root_url}/models/unload',
-                        json={'model': actual_model},
-                        headers=headers,
-                        cookies=cookies,
-                        ssl=AIOHTTP_CLIENT_SESSION_SSL,
-                    ) as r:
-                        if not r.ok:
-                            detail = await r.text()
-                            raise HTTPException(status_code=r.status, detail=detail)
-                        result = await r.json()
+                session = await get_session()
+                headers, cookies = await get_headers_and_cookies(request, base_url, key, api_config, user=user)
+                async with session.post(
+                    f'{root_url}/models/unload',
+                    json={'model': actual_model},
+                    headers=headers,
+                    cookies=cookies,
+                    ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                    timeout=aiohttp.ClientTimeout(total=30),
+                ) as r:
+                    if not r.ok:
+                        detail = await r.text()
+                        raise HTTPException(status_code=r.status, detail=detail)
+                    result = await r.json()
             except HTTPException:
                 raise
             except Exception as e:
@@ -2388,7 +2391,9 @@ async def cancel_runs_by_chat_id_endpoint(request: Request, chat_id: str, user=D
 
 
 @app.get('/api/config')
-async def get_app_config(request: Request):
+async def get_app_config(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'private, no-store'
+
     user = None
     token = None
 
@@ -2510,7 +2515,7 @@ async def get_app_config(request: Request):
         **({'onboarding': True} if onboarding else {}),
         'status': True,
         'name': app.state.WEBUI_NAME,
-        'version': VERSION,
+        **({'version': VERSION} if user is not None else {}),
         'default_locale': str(DEFAULT_LOCALE),
         'i18n': config.get('ui.i18n') or {},
         'oauth': {
@@ -2828,12 +2833,20 @@ async def delete_event_webhook_api(request: Request, webhook_id: str, user=Depen
     return {'status': True}
 
 
+# Stable across workers and restarts, even when no explicit deployment ID is set.
+DEPLOYMENT_REVISION = hmac.digest(
+    WEBUI_SECRET_KEY.encode(),
+    json.dumps(['open-webui:deployment-revision', VERSION, DEPLOYMENT_ID]).encode(),
+    'sha256',
+).hex()[:32]
+
+
 @app.get('/api/version')
-async def get_app_version():
-    return {
-        'version': VERSION,
-        'deployment_id': DEPLOYMENT_ID,
-    }
+async def get_app_version(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'private, no-store'
+    if await get_optional_verified_user(request) is None:
+        return {'revision': DEPLOYMENT_REVISION}
+    return {'revision': DEPLOYMENT_REVISION, 'version': VERSION, 'deployment_id': DEPLOYMENT_ID}
 
 
 @app.get('/api/version/updates')
@@ -3162,6 +3175,7 @@ async def get_manifest_json():
         async with session.get(
             external_pwa_manifest_url,
             ssl=AIOHTTP_CLIENT_SESSION_SSL,
+            trace_request_ctx={'allow_other_hosts': True},
         ) as r:
             r.raise_for_status()
             return await r.json()
