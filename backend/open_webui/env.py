@@ -837,6 +837,13 @@ if WEBUI_AUTH and WEBUI_SECRET_KEY == '':
     )
 
 ENABLE_COMPRESSION_MIDDLEWARE = os.getenv('ENABLE_COMPRESSION_MIDDLEWARE', 'True').lower() == 'true'
+# Comma-separated: gzip, brotli, zstd. Peak memory per open download is roughly
+# 0.3 MB for gzip, 5 MB for zstd and 35 MB for brotli.
+COMPRESSION_MIDDLEWARE_ENCODINGS = frozenset(
+    encoding.strip().lower()
+    for encoding in os.getenv('COMPRESSION_MIDDLEWARE_ENCODINGS', 'gzip').split(',')
+    if encoding.strip()
+)
 
 # Admin Account Runtime Creation
 
@@ -1042,6 +1049,10 @@ PROFILE_IMAGE_ALLOWED_MIME_TYPES = frozenset(
 # bloat from inline avatars and model icons. Unset (default) disables the cap.
 _profile_image_max_data_uri_size = os.getenv('PROFILE_IMAGE_MAX_DATA_URI_SIZE', '').strip()
 PROFILE_IMAGE_MAX_DATA_URI_SIZE = int(_profile_image_max_data_uri_size) if _profile_image_max_data_uri_size else None
+
+# Largest JSON request body (bytes) parsed before the login is checked. Larger bodies need a
+# valid login, so public endpoints such as sign-in and channel webhooks reject them.
+ANONYMOUS_JSON_MAX_BYTES = int(os.getenv('ANONYMOUS_JSON_MAX_BYTES') or 1024 * 1024)
 
 # Forward Headers
 

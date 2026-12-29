@@ -91,6 +91,7 @@ from open_webui.env import (
     AUDIT_LOG_LEVEL,
     BYPASS_MODEL_ACCESS_CONTROL,
     CHANGELOG,
+    COMPRESSION_MIDDLEWARE_ENCODINGS,
     DEPLOYMENT_ID,
     ENABLE_AUDIT_ANONYMOUS_REQUESTS,
     ENABLE_AUDIT_GET_REQUESTS,
@@ -614,7 +615,7 @@ async def lifespan(app: FastAPI):
     await publish_event(request, EVENTS.SYSTEM_SHUTDOWN_COMPLETED, source='system')
 
 
-# ENABLE_JITER: jiter for request-body parsing; responses keep starlette's and FastAPI's own encoders.
+# Request-body parsing, with jiter when ENABLE_JITER is set; responses keep starlette's and FastAPI's own encoders.
 apply_jiter_request_json()
 
 # LICENSE covers this Open WebUI API metadata identifier.
@@ -784,7 +785,12 @@ if audit_level != AuditLevel.NONE:
     )
 
 if ENABLE_COMPRESSION_MIDDLEWARE:
-    app.add_middleware(CompressMiddleware)
+    app.add_middleware(
+        CompressMiddleware,
+        gzip='gzip' in COMPRESSION_MIDDLEWARE_ENCODINGS,
+        brotli='brotli' in COMPRESSION_MIDDLEWARE_ENCODINGS,
+        zstd='zstd' in COMPRESSION_MIDDLEWARE_ENCODINGS,
+    )
 
 
 # Use pure ASGI middleware to avoid BaseHTTPMiddleware cancellation of in-flight DB work.

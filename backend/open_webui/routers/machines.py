@@ -476,7 +476,6 @@ async def list_machines(request: Request, user=Depends(get_verified_user)):
     return [
         {
             'id': connection.get('id', ''),
-            'url': '' if connection.get('owner_id') else connection.get('url', ''),
             'name': connection.get('name', ''),
             'template_id': connection.get('template_id'),
             'scope': connection.get('scope'),
@@ -758,6 +757,8 @@ async def _resolve_authenticated_connection(ws: WebSocket, server_id: str):
     # First-message authentication
     try:
         raw = await asyncio.wait_for(ws.receive_text(), timeout=10.0)
+        if len(raw) > 8192:
+            raise ValueError('Invalid authentication message')
         payload = JSONCodec.loads(raw)
         if payload.get('type') != 'auth':
             await ws.close(code=4001, reason='Expected auth message')
