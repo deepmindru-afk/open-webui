@@ -860,10 +860,9 @@ async def run_program(
     """
     from uuid import uuid4
 
-    from pydantic_monty import AsyncMonty, MontyError
-
     from open_webui.utils.middleware import execute_tool_call, process_tool_result
     from open_webui.utils.tool_permissions import ToolApprovalRequired
+    from open_webui.utils.tool_sandbox import run_sandboxed
 
     callable_names = [
         name
@@ -910,17 +909,16 @@ async def run_program(
 
     output = {'stdout': [], 'stderr': []}
     result = None
+    timeout = float(await Config.get('chat.programmatic_tool_calling.timeout'))
     try:
-        async with AsyncMonty() as pool:
-            async with pool.checkout(
-                limits={'max_feed_duration_secs': float(await Config.get('chat.programmatic_tool_calling.timeout'))}
-            ) as session:
-                result = await session.feed_run(
-                    prelude + code,
-                    external_lookup={'call_tool': call_tool},
-                    print_callback=lambda stream, text: output[stream].append(text),
-                )
-    except MontyError as e:
+        result = await run_sandboxed(
+            prelude + code,
+            inputs={},
+            hosts={'call_tool': call_tool},
+            timeout=timeout,
+            print_callback=lambda stream, text: output[stream].append(text),
+        )
+    except RuntimeError as e:
         output['stderr'].append(str(e))
     except Exception as e:
         log.exception(f'run_program error: {e}')
@@ -5588,7 +5586,7 @@ async def search_calendar_events(
     :param start: Only return events starting at or after this datetime, e.g. "2026-04-20 00:00" (optional)
     :param end: Only return events starting before this datetime, e.g. "2026-04-27 00:00" (optional)
     :param count: Maximum number of events to return (default: 10)
-    :return: JSON list of matching events with id, title, description, start, end, rrule, calendar_id, location. With start or end, a repeating event is listed once per occurrence in the range.
+    :return: JSON list of matching events with id, title, description, start, end, rrule, calendar_id, location. With start or end, a repeating event is listed once per occurrence in the range, and total can be capped.
     """
     if __request__ is None:
         return JSONCodec.dumps({'error': 'Request context not available'})
@@ -5598,8 +5596,7 @@ async def search_calendar_events(
 
     try:
         from open_webui.models.calendar import CalendarEvents, CalendarEventUserResponse
-        from open_webui.utils.calendar import expand_recurring_event
-        from open_webui.utils.recurrence import RecurrenceEvaluationTimeout, evaluate_recurrence
+        from open_webui.utils.calendar import expand_events
 
         user_id = __user__.get('id')
         tz = _get_user_tz(__user__)
@@ -5622,29 +5619,11 @@ async def search_calendar_events(
             except (ValueError, TypeError) as e:
                 return JSONCodec.dumps({'error': f'Invalid end datetime: {e}'})
 
-            items = []
-            for event in await CalendarEvents.get_events_by_range(
+            items = await CalendarEvents.get_events_by_range(
                 user_id=user_id,
                 start=start_ns,
                 end=end_ns,
-            ):
-                if not event.rrule:
-                    items.append(event)
-                    continue
-                try:
-                    # An imported event repeats in its own timezone.
-                    instances = await evaluate_recurrence(
-                        expand_recurring_event,
-                        event.model_dump(),
-                        start_ns,
-                        end_ns,
-                        (event.data or {}).get('tzid') or __user__.get('timezone'),
-                    )
-                except RecurrenceEvaluationTimeout:
-                    log.warning(f'Timed out expanding RRULE for event {event.id}: {event.rrule}')
-                    instances = [event.model_dump()]
-                items.extend(CalendarEventUserResponse(**{**inst, 'user': event.user}) for inst in instances)
-            items.sort(key=lambda e: e.start_at)
+            )
 
             # Apply text filter if query is also provided
             if query:
@@ -5657,7 +5636,10 @@ async def search_calendar_events(
                     or q in (e.location or '').lower()
                 ]
 
-            events = [_event_to_dict(item, tz) for item in items[:count]]
+            items = await expand_events(items, start_ns, end_ns, __user__.get('timezone'))
+            items.sort(key=lambda e: e['start_at'])
+
+            events = [_event_to_dict(CalendarEventUserResponse(**item), tz) for item in items[:count]]
             return JSONCodec.dumps(
                 {'events': events, 'total': len(items)},
                 ensure_ascii=False,

@@ -566,7 +566,7 @@ export const needsDateSeparator = (
 	!dayjs(sentAt).isSame(previousSentAt, 'day') ||
 	sentAt - (previousEndedAt ?? previousSentAt) > 60 * 60 * 1000;
 
-const messageTimestampDate = (inputDate) => {
+export const messageTimestampDate = (inputDate) => {
 	const date = new Date(inputDate < 1_000_000_000_000 ? inputDate * 1000 : inputDate);
 	return Number.isNaN(date.getTime()) ? null : date;
 };
@@ -2350,7 +2350,7 @@ const isLocalResourceUrl = (url: string): boolean => {
 // Escapes and image-set() read as a plain url() to a browser, so match the parsed CSS, not the text.
 const CSS_URL_SYNTAX = /url\(|image-set\(|@import|\\/i;
 
-const cssRules = (css: string): string[] => {
+export const cssRules = (css: string): string[] => {
 	const parsed = new DOMParser().parseFromString(`<style>${css}</style>`, 'text/html');
 	return [...(parsed.querySelector('style')?.sheet?.cssRules ?? [])].map((rule) => rule.cssText);
 };

@@ -30,6 +30,7 @@ from open_webui.config import (
 )
 from open_webui.constants import TASKS
 from open_webui.env import (
+    AUDIO_INPUT_MAX_SECONDS,
     BYPASS_MODEL_ACCESS_CONTROL,
     CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS,
     CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE,
@@ -457,6 +458,9 @@ def merge_streamed_reasoning_details(target: list, details) -> None:
                 existing[key] = value
 
 
+# Base64 of 16 kHz mono WAV, counted from the newest message back
+MAX_AUDIO_BYTES = AUDIO_INPUT_MAX_SECONDS * 16000 * 2 * 4 // 3
+AUDIO_NOT_LOADED_PART = {'type': 'text', 'text': '\n[audio could not be loaded]'}
 CITATION_TOOL_NAMES = ('fetch_url', 'view_file', 'query_knowledge_files', 'query_chat_files')
 
 
@@ -2122,11 +2126,21 @@ async def get_resolved_media_part(part: dict, user=None) -> dict:
     return {'type': 'text', 'text': f'\n[{"audio" if part_type == "input_audio" else "video"} could not be loaded]'}
 
 
+def get_audio_size(parts: list) -> int:
+    """Size of the loaded audio in these content parts."""
+    return sum(
+        len(str(part['input_audio'].get('data')))
+        for part in parts
+        if isinstance(part, dict) and part.get('type') == 'input_audio' and isinstance(part.get('input_audio'), dict)
+    )
+
+
 async def convert_url_images_to_base64(form_data, user=None):
     messages = form_data.get('messages', [])
     image_cache: dict[tuple[str, str], str | None] = {}
+    audio_size = 0
 
-    for message in messages:
+    for message in reversed(messages):
         content = message.get('content')
         if not isinstance(content, list):
             continue
@@ -2135,7 +2149,11 @@ async def convert_url_images_to_base64(form_data, user=None):
 
         for item in content:
             if isinstance(item, dict) and item.get('type') in ('input_audio', 'video_url'):
+                if item['type'] == 'input_audio' and audio_size >= MAX_AUDIO_BYTES:
+                    new_content.append({**AUDIO_NOT_LOADED_PART})
+                    continue
                 new_content.append(await get_resolved_media_part(item, user=user))
+                audio_size += get_audio_size(new_content[-1:])
                 continue
 
             if not isinstance(item, dict) or item.get('type') not in ('image_url', 'input_image'):
@@ -2204,6 +2222,10 @@ async def get_resolved_image_parts(parts: list, user: Optional[UserModel]) -> li
     return resolved_parts
 
 
+def is_own_message(message: dict, user: UserModel) -> bool:
+    return (message.get('meta') or {}).get('internal') is not True and message.get('user_id') == user.id
+
+
 async def apply_message_user_access(messages: list[dict], user: UserModel) -> None:
     """Strip user_id, resolve other users' images with their access and drop their files."""
     other_messages = []
@@ -2218,14 +2240,22 @@ async def apply_message_user_access(messages: list[dict], user: UserModel) -> No
     message_users = {
         message_user.id: message_user for message_user in await Users.get_users_by_user_ids(message_user_ids)
     }
-    for message, message_user_id in other_messages:
+    audio_size = 0
+    for message, message_user_id in reversed(other_messages):
         message_user = message_users.get(message_user_id)
         message.pop('files', None)
         if isinstance(message.get('content'), list):
+            if audio_size >= MAX_AUDIO_BYTES:
+                message['content'] = [
+                    {**AUDIO_NOT_LOADED_PART} if isinstance(part, dict) and part.get('type') == 'input_audio' else part
+                    for part in message['content']
+                ]
             message['content'] = await get_resolved_image_parts(message['content'], message_user) or ''
+            audio_size += get_audio_size(message['content'])
         for item in message.get('output') or []:
             if isinstance(item, dict) and isinstance(item.get('output'), list):
-                item['output'] = await get_resolved_image_parts(item['output'], message_user)
+                parts = [p for p in item['output'] if not (isinstance(p, dict) and p.get('type') == 'input_audio')]
+                item['output'] = await get_resolved_image_parts(parts, message_user)
 
 
 async def get_mentioned_skill_ids(messages: list[dict], user: UserModel) -> set[str]:
@@ -2579,6 +2609,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                         ]
                         metadata['media_file_ids'].extend(f['id'] for f in media_files)
 
+            for message in db_messages:
+                if message.get('role') == 'user' and not is_own_message(message, user):
+                    message['is_other_message'] = True
             # Needs the authors, which the next call removes.
             mentioned_skill_ids = await get_mentioned_skill_ids(db_messages, user)
             await apply_message_user_access(db_messages, user)
@@ -2810,6 +2843,13 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             )
         except Exception as e:
             raise Exception(f'{e}')
+
+    # The approval review reads the user's own texts only: before file text is added, empty for other messages.
+    metadata['user_messages'] = [
+        '' if message.pop('is_other_message', False) else get_content_from_message(message) or ''
+        for message in form_data['messages']
+        if message.get('role') == 'user'
+    ]
 
     features = form_data.pop('features', None) or {}
     extra_params['__features__'] = features
@@ -3684,7 +3724,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
             )
             return params, error, tool, tool_type
         params = {key: value for key, value in params.items() if key in allowed_params}
-    requires_approval = await requires_tool_approval(form_data, metadata, tool_call, tool, params)
+    requires_approval = await requires_tool_approval(metadata, tool_call, tool, params)
     if (
         requires_approval
         and is_saved_chat_id(metadata.get('chat_id'))
