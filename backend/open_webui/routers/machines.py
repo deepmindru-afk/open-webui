@@ -43,6 +43,7 @@ from open_webui.utils.machines import (
 )
 from open_webui.utils.machines import local as local_machines
 from open_webui.utils.machines import ssh as ssh_machines
+from open_webui.utils.secrets import resolve_secret
 from open_webui.utils.machines.managed import describe
 from open_webui.utils.sessions import socket_token
 from open_webui.utils.tether import RelayInterrupted, get_machine_connections
@@ -593,7 +594,7 @@ async def _proxy_machine(server_id, path, request, user, *, context, browser_aut
         if browser_auth.get('authorization'):
             headers['Authorization'] = browser_auth['authorization']
     elif auth_type == 'bearer':
-        headers.update(bearer_auth_header(connection.get('key', '')))
+        headers.update(bearer_auth_header(await resolve_secret(connection.get('key', ''))))
     elif auth_type == 'session':
         headers.update(bearer_auth_header(request.state.token.credentials))
     elif auth_type == 'system_oauth':
@@ -689,6 +690,7 @@ async def _proxy_machine(server_id, path, request, user, *, context, browser_aut
             (key, value)
             for key, value in upstream_response.headers.items()
             if key.lower() not in STRIPPED_RESPONSE_HEADERS
+            and (key.lower() != 'set-cookie' or connection.get('forward_cookies', False))
         )
         filtered_headers.update(MACHINE_PROXY_HEADERS)
         # Machine files share our origin; without this, an HTML page's scripts could act as the user.
@@ -919,7 +921,7 @@ async def _proxy_terminal_websocket(
             # First-message auth to the machine's Open Terminal
             auth_type = connection.get('auth_type', 'bearer')
             if auth_type == 'bearer':
-                key = normalize_bearer_token(connection.get('key', ''))
+                key = normalize_bearer_token(await resolve_secret(connection.get('key', '')))
                 await upstream.send_str(_json.dumps({**ws.state.auth, 'token': key}))
             else:
                 await upstream.send_str(_json.dumps({**ws.state.auth, 'token': ''}))
