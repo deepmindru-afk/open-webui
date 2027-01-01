@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from open_webui.utils.machines import (
     get_folder_directory,
     machine_id_of,
@@ -207,7 +208,9 @@ async def shared_chat_response(chat, user=None, db=None):
             if author.get('id') == author_id and author.get('name'):
                 authors[author_id] = {'id': author_id, 'name': author['name']}
         if user is None or (message.get('user_id') or chat.user_id) != user.id:
-            meta = message.pop('meta', None) or {}
+            meta = message.get('meta') or {}
+            for key in ('meta', 'annotation', 'feedbackId'):
+                message.pop(key, None)
             if meta.get('internal') is True:
                 message['meta'] = {'internal': True, 'type': meta.get('type')}
     missing_ids = {message['user_id'] for message in messages if message.get('role') == 'user'} - authors.keys()
@@ -1631,7 +1634,12 @@ async def get_chat_by_id(
             if data['write_access']
             else []
         )
-        return data
+        body = ChatAccessResponse.model_validate(data).model_dump_json().encode()
+        etag = f'W/"{hashlib.sha256(body).hexdigest()}"'
+        headers = {'ETag': etag, 'Cache-Control': 'private, no-cache'}
+        if request.headers.get('If-None-Match') == etag:
+            return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+        return Response(content=body, media_type='application/json', headers=headers)
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.NOT_FOUND)
 
