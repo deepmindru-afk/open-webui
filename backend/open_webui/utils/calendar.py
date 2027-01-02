@@ -668,8 +668,6 @@ CALENDAR_PROPS = (
     'd:sync-token',
 )
 CALDAV_CONFLICT = 'This event changed on the server. Reload and try again.'
-# Where an event lives on its server. Set from the server alone, never from a client.
-CALDAV_EVENT_KEYS = ('href', 'etag', 'key')
 
 
 def _q(name: str) -> str:
@@ -980,6 +978,8 @@ async def caldav_save_event(previous, changes: dict) -> Optional[dict]:
     attendees, attachments and other properties made elsewhere are kept.
     Returns the event's new data, or None when no CalDAV calendar is involved.
     """
+    from open_webui.models.calendar import CALDAV_EVENT_KEYS
+
     old = previous.model_dump() if previous else {}
     changes = {**changes, 'data': {k: v for k, v in (changes.get('data') or {}).items() if k not in CALDAV_EVENT_KEYS}}
     fields = {

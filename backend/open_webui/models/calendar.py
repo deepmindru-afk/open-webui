@@ -9,7 +9,7 @@ from open_webui.internal.db import Base, get_async_db_context
 from open_webui.models.access_grants import AccessGrantModel, AccessGrants
 from open_webui.models.groups import Groups
 from open_webui.models.users import User, UserModel, UserResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -31,6 +31,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
 MIN_CALENDAR_RRULE_INTERVAL_SECONDS = 24 * 60 * 60
+# Where an event lives on its server. Set from the server alone, never from a client.
+CALDAV_EVENT_KEYS = ('href', 'etag', 'key')
 
 
 # Calendar DB Schema
@@ -270,6 +272,10 @@ class CalendarAccessResponse(CalendarModel):
 
 class CalendarEventUserResponse(CalendarEventModel):
     user: Optional[UserResponse] = None
+
+    @field_serializer('data')
+    def hide_caldav_keys(self, data: Optional[dict]) -> Optional[dict]:
+        return data and {k: v for k, v in data.items() if k not in CALDAV_EVENT_KEYS}
 
 
 class CalendarEventListResponse(BaseModel):
