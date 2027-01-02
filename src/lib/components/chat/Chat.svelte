@@ -618,10 +618,10 @@
 		if (!target) return toast.error($i18n.t('Machine unavailable'));
 
 		// Like the Files path bar, look up the entry instead of guessing from its extension.
-		// Drop a trailing :line or :line:col.
+		// Drop a trailing line reference, such as :12, :12:3, :12-20 or #L12.
 		path = normalizeMachinePath(path)
 			.replace(/\/$/, '')
-			.replace(/(\.\w+):\d+(?::\d+)?$/, '$1');
+			.replace(/(\.\w+)[:#]L?\d+(?:[:-]L?\d+)*$/, '$1');
 		const slash = path.lastIndexOf('/');
 		const listing = await listFiles(target, path.slice(0, slash + 1));
 		if (signal.aborted || target.selector !== $selectedMachineId || !canOpenPath) return;

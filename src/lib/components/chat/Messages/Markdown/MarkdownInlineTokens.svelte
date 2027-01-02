@@ -86,7 +86,7 @@
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		// App pages have no file extension, so /workspace/report.md is a file and /workspace/models is not.
 		const path = decodeString(href.split('#')[0]);
-		if (onOpenPath && isMachinePath(path) && /\.\w+(?::\d+){0,2}$/.test(path)) {
+		if (onOpenPath && isMachinePath(path) && /\.\w+(?::L?\d+(?:[:-]L?\d+)*)?$/.test(path)) {
 			e.preventDefault();
 			return onOpenPath(path);
 		}
