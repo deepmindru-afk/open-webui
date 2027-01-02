@@ -10,7 +10,7 @@ export type OpenMachinePath = (
 // A bare /word may be a slash command.
 // Inline code delimits names containing spaces. In prose leave punctuation outside the link.
 const absolutePath = /^(?:\/(?!\/)|[a-z]:[\\/])/i;
-const appRoute = /^\/(?:api|c|folders|notes|admin|auth|share|channels|teams|static)(?:\/|$)/;
+const appRoute = /^\/(?:api|c|folders|notes|admin|auth|share|channels|teams|static|assets)(?:\/|$)/;
 // Capture the path so splitting keeps both the path and the surrounding text.
 const prosePath =
 	/(?:^|(?<=[\s("'“‘]))((?:\/(?!\/)|[a-z]:[\\/])[^\s<>"'“”‘’`()[\]{},;!?]+(?<![.:]))/i;

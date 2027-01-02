@@ -77,6 +77,10 @@ def expand_recurring_event(
 
     original_end_ns = event_dict.get('end_at')
     duration_ns = (original_end_ns - original_start_ns) if original_end_ns else None
+    # All-day occurrences keep their local wall-clock span across DST changes
+    all_day_length = (
+        to_local_datetime(original_end_ns) - original_start if original_end_ns and event_dict.get('all_day') else None
+    )
     # Look back by the event length so occurrences still running at range start are found
     event_length = dt.timedelta(microseconds=max(duration_ns or 0, 0) // 1000)
     scan_start = range_start - dt.timedelta(days=1) - event_length
@@ -90,7 +94,12 @@ def expand_recurring_event(
             previous_start = occurrence_start
 
             instance_start_ns = int(occurrence_start.replace(tzinfo=user_timezone).timestamp() * 1_000_000_000)
-            instance_end_ns = (instance_start_ns + duration_ns) if duration_ns else None
+            if all_day_length:
+                instance_end_ns = int(
+                    (occurrence_start + all_day_length).replace(tzinfo=user_timezone).timestamp() * 1_000_000_000
+                )
+            else:
+                instance_end_ns = (instance_start_ns + duration_ns) if duration_ns else None
 
             if instance_start_ns >= range_start_ns or (instance_end_ns and instance_end_ns > range_start_ns):
                 instance = {
@@ -405,10 +414,15 @@ def parse_ics(content: bytes, tz: Optional[str] = None) -> dict:
     series: dict[str, tuple[dict, str, list[str], object]] = {}
     changed: dict[str, list] = {}
     for item in cal.walk('VEVENT'):
-        if item.get('DTSTART') is None or str(item.get('STATUS', '')).upper() == 'CANCELLED':
-            continue
-        uid = str(item.get('UID') or '') or hashlib.sha256(item.to_ical()).hexdigest()
+        uid = str(item.get('UID') or '')
         recurrence_id = item.decoded('RECURRENCE-ID', None)
+        if str(item.get('STATUS', '')).upper() == 'CANCELLED':
+            if uid and isinstance(recurrence_id, dt.date) and MIN_EVENT_YEAR <= recurrence_id.year <= MAX_EVENT_YEAR:
+                changed.setdefault(uid, []).append(recurrence_id)
+            continue
+        if item.get('DTSTART') is None:
+            continue
+        uid = uid or hashlib.sha256(item.to_ical()).hexdigest()
         recurrence_key = None
         if isinstance(recurrence_id, dt.date):
             try:
@@ -654,8 +668,6 @@ CALENDAR_PROPS = (
     'd:sync-token',
 )
 CALDAV_CONFLICT = 'This event changed on the server. Reload and try again.'
-# Where an event lives on its server. Set from the server alone, never from a client.
-CALDAV_EVENT_KEYS = ('href', 'etag', 'key')
 
 
 def _q(name: str) -> str:
@@ -966,6 +978,8 @@ async def caldav_save_event(previous, changes: dict) -> Optional[dict]:
     attendees, attachments and other properties made elsewhere are kept.
     Returns the event's new data, or None when no CalDAV calendar is involved.
     """
+    from open_webui.models.calendar import CALDAV_EVENT_KEYS
+
     old = previous.model_dump() if previous else {}
     changes = {**changes, 'data': {k: v for k, v in (changes.get('data') or {}).items() if k not in CALDAV_EVENT_KEYS}}
     fields = {

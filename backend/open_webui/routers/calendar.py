@@ -5,17 +5,18 @@ import logging
 import secrets
 import time
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.events import EVENTS, publish_event
 from open_webui.models.access_grants import AccessGrants
 from open_webui.models.calendar import (
+    CALDAV_EVENT_KEYS,
     CalendarAccessResponse,
     CalendarEventAttendees,
     CalendarEventForm,
     CalendarEventListResponse,
-    CalendarEventModel,
     CalendarEvents,
     CalendarEventUpdateForm,
     CalendarEventUserResponse,
@@ -32,7 +33,6 @@ from open_webui.models.users import UserModel, UserResponse, Users
 from open_webui.utils.access_control import filter_allowed_access_grants, has_permission, validate_access_grants
 from open_webui.utils.auth import get_verified_user, is_verified_user
 from open_webui.utils.calendar import (
-    CALDAV_EVENT_KEYS,
     build_ics,
     caldav_delete_event,
     caldav_discover,
@@ -154,7 +154,7 @@ def _hide_calendar_secrets(cal: CalendarModel, user: UserModel) -> CalendarModel
     owner = cal.user_id == user.id
     data = {k: v for k, v in cal.data.items() if owner or k != 'publish'}
     if 'source' in data:
-        hidden = ('password',) if owner else ('url', 'username', 'password')
+        hidden = ('password',) if owner else ('url', 'username', 'password', 'error')
         data['source'] = {k: v for k, v in data['source'].items() if k not in hidden}
     return cal.model_copy(update={'data': data})
 
@@ -263,7 +263,7 @@ async def subscribe_calendar(
     calendar = await Calendars.insert_new_calendar(
         user.id,
         CalendarForm(
-            name=(form_data.name or '').strip() or parsed['name'] or url.split('/')[2],
+            name=(form_data.name or '').strip() or parsed['name'] or urlsplit(url).hostname,
             color=form_data.color,
             data={'source': {**source, 'next_sync_at': next_sync_ns(source, now)}},
         ),
@@ -496,7 +496,7 @@ async def get_events(
     return Response(TypeAdapter(list).dump_json(expanded), media_type='application/json')
 
 
-@router.post('/events/create', response_model=CalendarEventModel)
+@router.post('/events/create', response_model=CalendarEventUserResponse)
 async def create_event(request: Request, form_data: CalendarEventForm, user: UserModel = Depends(get_verified_user)):
     await check_calendar_permission(request, user)
     await _check_event_write_access(form_data.calendar_id, user)
@@ -530,7 +530,7 @@ async def search_events(
     return await CalendarEvents.search_events(user_id=user.id, query=query, skip=skip, limit=limit)
 
 
-@router.get('/events/{event_id}', response_model=CalendarEventModel)
+@router.get('/events/{event_id}', response_model=CalendarEventUserResponse)
 async def get_event(request: Request, event_id: str, user: UserModel = Depends(get_verified_user)):
     await check_calendar_permission(request, user)
     event = await CalendarEvents.get_event_by_id(event_id)
@@ -542,7 +542,7 @@ async def get_event(request: Request, event_id: str, user: UserModel = Depends(g
     return event
 
 
-@router.post('/events/{event_id}/update', response_model=CalendarEventModel)
+@router.post('/events/{event_id}/update', response_model=CalendarEventUserResponse)
 async def update_event(
     request: Request, event_id: str, form_data: CalendarEventUpdateForm, user: UserModel = Depends(get_verified_user)
 ):
@@ -849,4 +849,4 @@ async def set_default_calendar(request: Request, calendar_id: str, user: UserMod
         subject_id=cal.id,
         data={'name': cal.name},
     )
-    return cal
+    return _hide_calendar_secrets(cal, user)

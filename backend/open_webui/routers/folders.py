@@ -190,6 +190,18 @@ async def get_folders(
     owner_names = {owner.id: owner.name for owner in owners}
     folder_list += [folder for folder in shared_folders if folder.user_id != user.id]
 
+    last_chat_at = await Chats.get_last_updated_at_by_folder_ids([folder.id for folder in folder_list], db=db)
+    for folder in folder_list:
+        folder.updated_at = max(folder.updated_at, last_chat_at.get(folder.id, 0))
+
+    # Activity in a subfolder counts for the folders above it
+    folders_by_id = {folder.id: folder for folder in folder_list}
+    for folder in folder_list:
+        parent = folders_by_id.get(folder.parent_id)
+        while parent and parent.updated_at < folder.updated_at:
+            parent.updated_at = folder.updated_at
+            parent = folders_by_id.get(parent.parent_id)
+
     return [
         FolderNameIdResponse(
             **folder.model_dump(),
