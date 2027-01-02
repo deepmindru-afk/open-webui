@@ -1179,7 +1179,8 @@ async def process_tool_result(
             tool_result = tool_response[0] if len(tool_response) == 1 else tool_response
         else:  # OpenAPI
             # Images are left to extract_base64_images below, which attaches them so the model can see them.
-            for item in list(tool_result):
+            tool_response = []
+            for item in tool_result:
                 if isinstance(item, str) and item.startswith('data:') and not BASE64_IMAGE_DATA_URI_RE.fullmatch(item):
                     tool_result_files.append(
                         {
@@ -1187,7 +1188,9 @@ async def process_tool_result(
                             'content': item,
                         }
                     )
-                    tool_result.remove(item)
+                else:
+                    tool_response.append(item)
+            tool_result = tool_response
 
     tool_result = extract_base64_images(tool_result, tool_result_files)
 
