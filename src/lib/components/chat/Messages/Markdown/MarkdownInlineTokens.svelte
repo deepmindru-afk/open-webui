@@ -30,7 +30,7 @@
 
 	import { WEBUI_BASE_URL } from '$lib/constants';
 	import { config, skills, machineSkills, user } from '$lib/stores';
-	import { safeLinkUrl, sanitizeDocument, unescapeHtml } from '$lib/utils';
+	import { decodeString, safeLinkUrl, sanitizeDocument, unescapeHtml } from '$lib/utils';
 
 	import Image from '$lib/components/common/Image.svelte';
 	import KatexRenderer from './KatexRenderer.svelte';
@@ -84,6 +84,12 @@
 	 */
 	const handleLinkClick = (e: MouseEvent, href: string) => {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		// App pages have no file extension, so /workspace/report.md is a file and /workspace/models is not.
+		const path = decodeString(href.split('#')[0]);
+		if (onOpenPath && isMachinePath(path) && /\.\w+(?::\d+){0,2}$/.test(path)) {
+			e.preventDefault();
+			return onOpenPath(path);
+		}
 		try {
 			const url = new URL(href, window.location.origin);
 			const folderId = url.pathname.match(/^\/folders\/([^/]+)\/?$/)?.[1];
